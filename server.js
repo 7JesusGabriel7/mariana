@@ -1,0 +1,762 @@
+require('dotenv').config();
+const path = require('path');
+const http = require('http');
+const express = require('express');
+const cors = require('cors');
+const mongoose = require('mongoose');
+const { Server } = require('socket.io');
+const Usuario = require('./models/Usuario');
+const Producto = require('./models/Producto');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  },
+});
+
+const PORT = process.env.PORT || 3000;
+const MONGO_URI =
+  process.env.MONGO_URI || 'mongodb://localhost:27017/ferreteria_iot';
+
+// Middlewares y soporte para proxy inverso (Render / Cloud)
+app.set('trust proxy', 1);
+app.use(cors());
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/health', (req, res) => {
+  res.status(200).json({ ok: true, status: 'UP' });
+});
+
+// ============================================================================
+// 1. CATALOGO BASE DE 15 PRODUCTOS DE FERRETERIA (SEMILLA INICIAL EN MONGODB)
+// ============================================================================
+const PRODUCTOS_INICIALES = [
+  { sku: 'FER-001', nombre: 'Martillo de Uña 16 oz', categoria: 'Herramienta Manual', precio: 180, icono: 'ri-hammer-line' },
+  { sku: 'FER-002', nombre: 'Clavos de Acero 2" (1 Kg)', categoria: 'Fijación', precio: 65, icono: 'ri-pushpin-line' },
+  { sku: 'FER-003', nombre: 'Pinzas de Electricista 8"', categoria: 'Electricidad', precio: 220, icono: 'ri-scissors-cut-line' },
+  { sku: 'FER-004', nombre: 'Juego Destornilladores (6 pzas)', categoria: 'Herramienta Manual', precio: 260, icono: 'ri-tools-line' },
+  { sku: 'FER-005', nombre: 'Cinta Métrica Uso Rudo 5m', categoria: 'Medición', precio: 115, icono: 'ri-ruler-2-line' },
+  { sku: 'FER-006', nombre: 'Taladro Percutor 1/2" 650W', categoria: 'Herramienta Eléctrica', precio: 980, icono: 'ri-flashlight-line' },
+  { sku: 'FER-007', nombre: 'Llave Ajustable Perico 10"', categoria: 'Plomería / Mecánica', precio: 245, icono: 'ri-settings-5-line' },
+  { sku: 'FER-008', nombre: 'Arco con Segueta Profesional', categoria: 'Corte', precio: 175, icono: 'ri-slice-line' },
+  { sku: 'FER-009', nombre: 'Nivel de Burbuja Aluminio 24"', categoria: 'Medición', precio: 310, icono: 'ri-compasses-2-line' },
+  { sku: 'FER-010', nombre: 'Juego de Brocas Mixtas (12 pzas)', categoria: 'Accesorios', precio: 290, icono: 'ri-focus-3-line' },
+  { sku: 'FER-011', nombre: 'Cinta de Aislar Alta Tensión', categoria: 'Electricidad', precio: 35, icono: 'ri-disc-line' },
+  { sku: 'FER-012', nombre: 'Candado de Acero Laminado 50mm', categoria: 'Seguridad', precio: 195, icono: 'ri-lock-2-line' },
+  { sku: 'FER-013', nombre: 'Guantes de Carnaza Reforzados', categoria: 'Seguridad Industrial', precio: 130, icono: 'ri-shield-check-line' },
+  { sku: 'FER-014', nombre: 'Paquete Lija para Madera (10 hjs)', categoria: 'Abrasivos', precio: 85, icono: 'ri-stack-line' },
+  { sku: 'FER-015', nombre: 'Pintura Esmalte Anticorrosivo 1L', categoria: 'Pinturas', precio: 340, icono: 'ri-paint-brush-line' },
+];
+
+async function obtenerCatalogo() {
+  if (mongoose.connection.readyState !== 1) {
+    return PRODUCTOS_INICIALES.map((p, idx) => ({ id: String(idx + 1), ...p }));
+  }
+  const docs = await Producto.find().sort({ sku: 1 });
+  return docs.map((d) => ({
+    id: d._id.toString(),
+    sku: d.sku,
+    nombre: d.nombre,
+    categoria: d.categoria,
+    precio: d.precio,
+    icono: d.icono,
+  }));
+}
+
+// ============================================================================
+// 2. ESTADO DEL PUNTO DE VENTA Y TELEMETRIA DE CONEXION DEL ESP32
+// ============================================================================
+let estadoPOS = {
+  modo: 'IDLE', // 'IDLE' | 'ACUMULAR' | 'PAGAR'
+  total: 0,
+  esperandoTarjeta: false,
+  ultimaActualizacion: null,
+};
+
+let estadoESP32 = {
+  conectado: false,
+  ip: null,
+  rssi: null,
+  rc522: null,
+  ultimoLatido: 0,
+};
+
+const TIMEOUT_ESP32_MS = 18000;
+const historialBitacora = [];
+const MAX_HISTORIAL = 50;
+
+function emitirBitacora(tipo, mensaje, extra = {}) {
+  const evento = {
+    id: `${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    timestamp: new Date().toISOString(),
+    hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+    tipo, // 'exito' | 'error' | 'info'
+    mensaje,
+    ...extra,
+  };
+
+  historialBitacora.unshift(evento);
+  if (historialBitacora.length > MAX_HISTORIAL) {
+    historialBitacora.pop();
+  }
+
+  io.emit('bitacora:evento', evento);
+  console.log(`[${evento.hora}] [${tipo.toUpperCase()}] ${mensaje}`);
+  return evento;
+}
+
+function registrarLatidoESP32(req) {
+  const ipDetectada =
+    req.query.ip ||
+    req.headers['x-forwarded-for'] ||
+    req.socket.remoteAddress ||
+    'Desconocida';
+  const ipLimpia = ipDetectada.toString().split(',')[0].trim().replace('::ffff:', '');
+  const rssi = req.query.rssi ? Number(req.query.rssi) : estadoESP32.rssi;
+  const rc522Ver = req.query.rc522 ? req.query.rc522.toString() : estadoESP32.rc522;
+
+  const estabaDesconectado = !estadoESP32.conectado;
+  const cambioEstadoRC522 = rc522Ver && rc522Ver !== estadoESP32.rc522;
+
+  estadoESP32 = {
+    conectado: true,
+    ip: ipLimpia,
+    rssi,
+    rc522: rc522Ver || null,
+    ultimoLatido: Date.now(),
+  };
+
+  if (estabaDesconectado) {
+    emitirBitacora(
+      'exito',
+      `Módulo ESP32 conectado en línea (IP: ${ipLimpia})`
+    );
+  }
+
+  if (cambioEstadoRC522) {
+    if (rc522Ver === '0x00' || rc522Ver === '0xFF') {
+      emitirBitacora(
+        'error',
+        `Fallo SPI con RC522 (Lectura: ${rc522Ver}). Verifica los cables en pines 21, 18, 19, 22, 23 y 3.3V.`
+      );
+    } else {
+      emitirBitacora(
+        'info',
+        `Lector RFID RC522 detectado por SPI (Versión chip: ${rc522Ver}) — Antena activa`
+      );
+    }
+  }
+
+  io.emit('esp32:estado', estadoESP32);
+}
+
+setInterval(() => {
+  if (
+    estadoESP32.conectado &&
+    Date.now() - estadoESP32.ultimoLatido > TIMEOUT_ESP32_MS
+  ) {
+    estadoESP32.conectado = false;
+    io.emit('esp32:estado', estadoESP32);
+    emitirBitacora(
+      'error',
+      `Conexión perdida con el módulo ESP32 (Última IP: ${estadoESP32.ip || 'N/A'})`
+    );
+  }
+}, 4000);
+
+// ============================================================================
+// 3. CONEXION A MONGODB Y SEMILLA DE CATALOGO
+// ============================================================================
+async function conectarBaseDeDatos() {
+  try {
+    await mongoose.connect(MONGO_URI);
+    console.log(`[OK] Conectado exitosamente a MongoDB en: ${MONGO_URI}`);
+
+    const totalProductos = await Producto.countDocuments();
+    if (totalProductos === 0) {
+      await Producto.insertMany(PRODUCTOS_INICIALES);
+      console.log('[SEED] 15 productos iniciales insertados en MongoDB');
+    }
+
+    const [usuarios, catalogo] = await Promise.all([
+      Usuario.find().sort({ updatedAt: -1 }),
+      obtenerCatalogo(),
+    ]);
+
+    io.emit('usuarios:actualizados', usuarios);
+    io.emit('catalogo:actualizado', catalogo);
+  } catch (error) {
+    console.error('[ERROR] Fallo al conectar a MongoDB:', error.message);
+    console.log('[RETRY] Reintentando conexión en 4 segundos...');
+    setTimeout(conectarBaseDeDatos, 4000);
+  }
+}
+
+// ============================================================================
+// 4. ENDPOINTS REST: PRODUCTOS (CRUD), USUARIOS, ESTADO Y RFID
+// ============================================================================
+
+app.get('/api/esp32/ping', (req, res) => {
+  registrarLatidoESP32(req);
+  res.json({
+    ok: true,
+    modo: estadoPOS.modo,
+    esperandoTarjeta: estadoPOS.esperandoTarjeta,
+    total: estadoPOS.total,
+  });
+});
+
+app.get('/api/catalogo', async (req, res) => {
+  try {
+    const productos = await obtenerCatalogo();
+    res.json({
+      ok: true,
+      total: productos.length,
+      productos,
+    });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al obtener el catálogo' });
+  }
+});
+
+/**
+ * Genera automáticamente el siguiente código SKU secuencial fijo (ej. FER-016)
+ */
+async function generarSiguienteSkuFijo() {
+  const productos = await Producto.find({}, { sku: 1 });
+  let maxNum = 0;
+  productos.forEach((p) => {
+    const match = (p.sku || '').match(/FER-(\d+)/i);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return `FER-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+/**
+ * POST /api/productos
+ * Crea un nuevo producto en el catálogo con código SKU fijo autogenerado
+ */
+app.post('/api/productos', async (req, res) => {
+  try {
+    const { nombre, categoria, precio, icono } = req.body;
+
+    if (!nombre || precio === undefined) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El nombre y el precio son obligatorios.',
+      });
+    }
+
+    const precioNum = Number(precio);
+
+    if (isNaN(precioNum) || precioNum <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El precio debe ser un número mayor a 0.',
+      });
+    }
+
+    const skuFijo = await generarSiguienteSkuFijo();
+
+    const nuevo = await Producto.create({
+      sku: skuFijo,
+      nombre: nombre.toString().trim(),
+      categoria: (categoria || 'Herramienta Manual').toString().trim(),
+      precio: precioNum,
+      icono: (icono || 'ri-tools-line').toString().trim(),
+    });
+
+    const catalogo = await obtenerCatalogo();
+    io.emit('catalogo:actualizado', catalogo);
+
+    emitirBitacora(
+      'exito',
+      `Producto agregado al catálogo: [${nuevo.sku}] ${nuevo.nombre} ($${nuevo.precio.toFixed(2)})`
+    );
+
+    res.status(201).json({ ok: true, producto: nuevo, catalogo });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error al guardar el producto.',
+      detalle: error.message,
+    });
+  }
+});
+
+/**
+ * PUT /api/productos/:id
+ * Edita un producto existente en MongoDB (El código SKU es fijo y no se modifica)
+ */
+app.put('/api/productos/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { nombre, categoria, precio, icono } = req.body;
+
+    if (!nombre || precio === undefined) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El nombre y el precio son obligatorios.',
+      });
+    }
+
+    const precioNum = Number(precio);
+
+    if (isNaN(precioNum) || precioNum <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El precio debe ser un número mayor a 0.',
+      });
+    }
+
+    // Actualizamos únicamente nombre, categoría, precio e icono; el SKU permanece fijo
+    const actualizado = await Producto.findByIdAndUpdate(
+      id,
+      {
+        nombre: nombre.toString().trim(),
+        categoria: (categoria || 'Herramienta Manual').toString().trim(),
+        precio: precioNum,
+        icono: (icono || 'ri-tools-line').toString().trim(),
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!actualizado) {
+      return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
+    }
+
+    const catalogo = await obtenerCatalogo();
+    io.emit('catalogo:actualizado', catalogo);
+
+    emitirBitacora(
+      'info',
+      `Producto actualizado: [${actualizado.sku}] ${actualizado.nombre} — Nuevo precio: $${actualizado.precio.toFixed(2)}`
+    );
+
+    res.json({ ok: true, producto: actualizado, catalogo });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error al actualizar el producto.',
+      detalle: error.message,
+    });
+  }
+});
+
+/**
+ * DELETE /api/productos/:id
+ * Elimina un producto del catálogo
+ */
+app.delete('/api/productos/:id', async (req, res) => {
+  try {
+    const eliminado = await Producto.findByIdAndDelete(req.params.id);
+    if (!eliminado) {
+      return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
+    }
+
+    const catalogo = await obtenerCatalogo();
+    io.emit('catalogo:actualizado', catalogo);
+
+    emitirBitacora(
+      'info',
+      `Producto eliminado del catálogo: [${eliminado.sku}] ${eliminado.nombre}`
+    );
+
+    res.json({ ok: true, catalogo });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al eliminar producto.' });
+  }
+});
+
+app.get('/api/usuarios', async (req, res) => {
+  try {
+    const usuarios = await Usuario.find().sort({ updatedAt: -1 });
+    res.json({ ok: true, usuarios });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al consultar usuarios' });
+  }
+});
+
+app.post('/api/usuarios', async (req, res) => {
+  try {
+    const { nombre, uid_tarjeta, puntos_actuales = 0 } = req.body;
+
+    if (!nombre || !uid_tarjeta) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El nombre y el UID de la tarjeta son obligatorios.',
+      });
+    }
+
+    const uidNormalizado = uid_tarjeta.toString().trim().toUpperCase();
+    const existente = await Usuario.findOne({ uid_tarjeta: uidNormalizado });
+
+    if (existente) {
+      return res.status(409).json({
+        ok: false,
+        error: `El UID ${uidNormalizado} ya pertenece a ${existente.nombre}.`,
+      });
+    }
+
+    const nuevoUsuario = await Usuario.create({
+      nombre: nombre.trim(),
+      uid_tarjeta: uidNormalizado,
+      puntos_actuales: Math.max(0, Number(puntos_actuales) || 0),
+    });
+
+    const usuarios = await Usuario.find().sort({ updatedAt: -1 });
+    io.emit('usuarios:actualizados', usuarios);
+
+    emitirBitacora(
+      'exito',
+      `Nueva tarjeta registrada: ${nuevoUsuario.nombre} (UID: ${nuevoUsuario.uid_tarjeta}) con ${nuevoUsuario.puntos_actuales} pts`
+    );
+
+    res.status(201).json({ ok: true, usuario: nuevoUsuario });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error interno al registrar el usuario.',
+      detalle: error.message,
+    });
+  }
+});
+
+app.post('/api/estado', (req, res) => {
+  const { modo, total } = req.body;
+  const modosValidos = ['IDLE', 'ACUMULAR', 'PAGAR'];
+
+  if (!modosValidos.includes(modo)) {
+    return res.status(400).json({ ok: false, error: 'Modo de operación inválido' });
+  }
+
+  const montoTotal = Math.max(0, Number(total) || 0);
+
+  if (modo !== 'IDLE' && montoTotal <= 0) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Selecciona al menos un producto antes de iniciar la operación.',
+    });
+  }
+
+  estadoPOS = {
+    modo,
+    total: montoTotal,
+    esperandoTarjeta: modo !== 'IDLE',
+    ultimaActualizacion: new Date().toISOString(),
+  };
+
+  io.emit('pos:estado', estadoPOS);
+
+  if (modo === 'ACUMULAR') {
+    const puntosCalculados = Number((montoTotal * 0.15).toFixed(2));
+    emitirBitacora(
+      'info',
+      `Esperando tarjeta RFID para ACUMULAR +${puntosCalculados} pts (15% de compra por $${montoTotal.toFixed(2)})`
+    );
+  } else if (modo === 'PAGAR') {
+    emitirBitacora(
+      'info',
+      `Esperando tarjeta RFID para PAGAR CON PUNTOS (${montoTotal.toFixed(2)} pts requeridos)`
+    );
+  } else {
+    emitirBitacora('info', 'Operación cancelada. Lector RFID en modo reposo.');
+  }
+
+  res.json({ ok: true, estado: estadoPOS });
+});
+
+/**
+ * POST /api/cobro-general
+ * Registra una venta directa a Cliente en General (sin tarjeta RFID).
+ * Los puntos del 15% se pierden / no se acumulan a ninguna cuenta.
+ */
+app.post('/api/cobro-general', (req, res) => {
+  const montoTotal = Math.max(0, Number(req.body.total) || 0);
+
+  if (montoTotal <= 0) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Selecciona al menos un producto antes de realizar el cobro.',
+    });
+  }
+
+  const puntosPerdidos = Number((montoTotal * 0.15).toFixed(2));
+
+  estadoPOS = {
+    modo: 'IDLE',
+    total: 0,
+    esperandoTarjeta: false,
+    ultimaActualizacion: new Date().toISOString(),
+  };
+
+  const respuestaCobroGeneral = {
+    ok: true,
+    status: 'COBRO_CLIENTE_GENERAL',
+    accion: 'GENERAL',
+    hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+    usuario: {
+      nombre: 'Cliente en General',
+      uid_tarjeta: 'SIN TARJETA',
+      saldo_anterior: 0,
+      puntos_perdidos: puntosPerdidos,
+      puntos_actuales: 0,
+    },
+    compra: {
+      total: montoTotal,
+    },
+  };
+
+  io.emit('pos:estado', estadoPOS);
+  io.emit('pos:transaccion_exitosa', respuestaCobroGeneral);
+
+  emitirBitacora(
+    'exito',
+    `Venta cerrada a Cliente en General por $${montoTotal.toFixed(2)} — Sin tarjeta RFID (${puntosPerdidos} pts perdidos)`
+  );
+
+  res.json(respuestaCobroGeneral);
+});
+
+/**
+ * GET /api/rfid?uid=XXXX
+ * Endpoint principal consumido por el ESP32 + RC522 al detectar una tarjeta.
+ */
+app.get('/api/rfid', async (req, res) => {
+  try {
+    registrarLatidoESP32(req);
+
+    const rawUid = req.query.uid;
+
+    if (!rawUid || rawUid.toString().trim() === '') {
+      return res.status(400).json({
+        ok: false,
+        status: 'MISSING_UID',
+      });
+    }
+
+    const uid = rawUid.toString().trim().toUpperCase();
+    const usuario = await Usuario.findOne({ uid_tarjeta: uid });
+
+    // REGLA DE SEGURIDAD RFID: Si el UID no existe en MongoDB, rechazar y alertar
+    if (!usuario) {
+      const respuestaNoAutorizada = {
+        ok: false,
+        status: 'UID_NO_REGISTRADO',
+        uid,
+        mensaje: 'Tarjeta RFID desconocida. No existe en la base de datos.',
+      };
+
+      emitirBitacora(
+        'error',
+        `Tarjeta desconocida detectada (UID: ${uid}) — Transacción rechazada`
+      );
+
+      io.emit('rfid:desconocido', {
+        uid,
+        timestamp: new Date().toISOString(),
+        respuestaESP32: respuestaNoAutorizada,
+      });
+
+      return res.status(404).json(respuestaNoAutorizada);
+    }
+
+    // CASO 1: Sistema en reposo (IDLE) -> Consulta rápida de saldo
+    if (estadoPOS.modo === 'IDLE' || !estadoPOS.esperandoTarjeta) {
+      const respuestaConsulta = {
+        ok: true,
+        status: 'CONSULTA_SALDO',
+        accion: 'IDLE',
+        usuario: {
+          nombre: usuario.nombre,
+          uid_tarjeta: usuario.uid_tarjeta,
+          puntos_actuales: usuario.puntos_actuales,
+        },
+      };
+
+      emitirBitacora(
+        'info',
+        `Tarjeta leída en espera: ${usuario.nombre} (${usuario.uid_tarjeta}) — Saldo: ${usuario.puntos_actuales} pts`
+      );
+
+      io.emit('rfid:lectura', respuestaConsulta);
+      return res.json(respuestaConsulta);
+    }
+
+    const totalCompra = estadoPOS.total;
+
+    // CASO 2: MODO [ACUMULAR PUNTOS] -> Suma el 15% del total de la compra
+    if (estadoPOS.modo === 'ACUMULAR') {
+      const puntosGanados = Number((totalCompra * 0.15).toFixed(2));
+      const saldoAnterior = usuario.puntos_actuales;
+      usuario.puntos_actuales = Number((saldoAnterior + puntosGanados).toFixed(2));
+      await usuario.save();
+
+      estadoPOS = {
+        modo: 'IDLE',
+        total: 0,
+        esperandoTarjeta: false,
+        ultimaActualizacion: new Date().toISOString(),
+      };
+
+      const respuestaAcumular = {
+        ok: true,
+        status: 'PUNTOS_ACUMULADOS',
+        accion: 'ACUMULAR',
+        hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+        usuario: {
+          nombre: usuario.nombre,
+          uid_tarjeta: usuario.uid_tarjeta,
+          saldo_anterior: saldoAnterior,
+          puntos_ganados: puntosGanados,
+          puntos_actuales: usuario.puntos_actuales,
+        },
+        compra: {
+          total: totalCompra,
+          porcentaje_lealtad: '15%',
+        },
+      };
+
+      const usuariosActualizados = await Usuario.find().sort({ updatedAt: -1 });
+      io.emit('usuarios:actualizados', usuariosActualizados);
+      io.emit('pos:estado', estadoPOS);
+      io.emit('pos:transaccion_exitosa', respuestaAcumular);
+
+      emitirBitacora(
+        'exito',
+        `${usuario.nombre} acumuló +${puntosGanados} pts (Compra: $${totalCompra.toFixed(2)} | Saldo: ${usuario.puntos_actuales} pts)`
+      );
+
+      return res.json(respuestaAcumular);
+    }
+
+    // CASO 3: MODO [PAGAR CON PUNTOS] -> Verifica saldo >= totalCompra
+    if (estadoPOS.modo === 'PAGAR') {
+      if (usuario.puntos_actuales >= totalCompra) {
+        const saldoAnterior = usuario.puntos_actuales;
+        const puntosDescontados = Number(totalCompra.toFixed(2));
+        usuario.puntos_actuales = Number(
+          (usuario.puntos_actuales - puntosDescontados).toFixed(2)
+        );
+        await usuario.save();
+
+        estadoPOS = {
+          modo: 'IDLE',
+          total: 0,
+          esperandoTarjeta: false,
+          ultimaActualizacion: new Date().toISOString(),
+        };
+
+        const respuestaPagoExitoso = {
+          ok: true,
+          status: 'PAGO_APROBADO',
+          accion: 'PAGAR',
+          hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+          usuario: {
+            nombre: usuario.nombre,
+            uid_tarjeta: usuario.uid_tarjeta,
+            saldo_anterior: saldoAnterior,
+            puntos_descontados: puntosDescontados,
+            puntos_actuales: usuario.puntos_actuales,
+          },
+          compra: {
+            total: totalCompra,
+          },
+        };
+
+        const usuariosActualizados = await Usuario.find().sort({ updatedAt: -1 });
+        io.emit('usuarios:actualizados', usuariosActualizados);
+        io.emit('pos:estado', estadoPOS);
+        io.emit('pos:transaccion_exitosa', respuestaPagoExitoso);
+
+        emitirBitacora(
+          'exito',
+          `${usuario.nombre} pagó ${puntosDescontados} pts con tarjeta RFID (Saldo restante: ${usuario.puntos_actuales} pts)`
+        );
+
+        return res.json(respuestaPagoExitoso);
+      } else {
+        const faltante = Number((totalCompra - usuario.puntos_actuales).toFixed(2));
+
+        estadoPOS = {
+          modo: 'IDLE',
+          total: totalCompra,
+          esperandoTarjeta: false,
+          ultimaActualizacion: new Date().toISOString(),
+        };
+
+        const respuestaSaldoInsuficiente = {
+          ok: false,
+          status: 'SALDO_INSUFICIENTE',
+          accion: 'PAGAR',
+          usuario: {
+            nombre: usuario.nombre,
+            uid_tarjeta: usuario.uid_tarjeta,
+            puntos_actuales: usuario.puntos_actuales,
+            puntos_requeridos: totalCompra,
+            puntos_faltantes: faltante,
+          },
+        };
+
+        io.emit('pos:estado', estadoPOS);
+        io.emit('pos:transaccion_rechazada', respuestaSaldoInsuficiente);
+
+        emitirBitacora(
+          'error',
+          `Pago rechazado a ${usuario.nombre}: Saldo insuficiente (Tiene ${usuario.puntos_actuales} pts, requiere ${totalCompra} pts)`
+        );
+
+        return res.status(400).json(respuestaSaldoInsuficiente);
+      }
+    }
+  } catch (error) {
+    console.error('Error en /api/rfid:', error);
+    res.status(500).json({
+      ok: false,
+      status: 'SERVER_ERROR',
+    });
+  }
+});
+
+// ============================================================================
+// 5. COMUNICACION EN TIEMPO REAL CON SOCKET.IO
+// ============================================================================
+io.on('connection', async (socket) => {
+  console.log(`[SOCKET] Panel web conectado [ID: ${socket.id}]`);
+
+  let usuarios = [];
+  let catalogo = [];
+  try {
+    catalogo = await obtenerCatalogo();
+    if (mongoose.connection.readyState === 1) {
+      usuarios = await Usuario.find().sort({ updatedAt: -1 });
+    }
+  } catch (err) {
+    console.error('Error al consultar estado inicial:', err.message);
+  }
+
+  socket.emit('init:datos', {
+    catalogo,
+    usuarios,
+    estadoPOS,
+    estadoESP32,
+    bitacora: historialBitacora,
+  });
+
+  socket.on('disconnect', () => {
+    console.log(`[SOCKET] Panel web desconectado [ID: ${socket.id}]`);
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[SERVER] Servidor IoT Ferreteria corriendo en http://localhost:${PORT}`);
+  console.log(`[RFID] Endpoint listo en: http://localhost:${PORT}/api/rfid?uid=XXXX`);
+  conectarBaseDeDatos();
+});

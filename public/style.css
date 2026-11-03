@@ -1,0 +1,1481 @@
+:root {
+  --bg-canvas: #09090b;
+  --bg-surface: #121216;
+  --bg-elevated: #18181d;
+  --bg-interactive: #202027;
+  --border-subtle: #27272f;
+  --border-strong: #3f3f4a;
+  --text-main: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-dim: #71717a;
+  --brand-orange: #f97316;
+  --brand-orange-soft: rgba(249, 115, 22, 0.14);
+  --emerald: #10b981;
+  --emerald-soft: rgba(16, 185, 129, 0.14);
+  --blue: #3b82f6;
+  --blue-soft: rgba(59, 130, 246, 0.14);
+  --crimson: #ef4444;
+  --crimson-soft: rgba(239, 68, 68, 0.14);
+  --amber: #f59e0b;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-main);
+  line-height: 1.45;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ============================================================================
+   1. ENCABEZADO SUPERIOR
+   ============================================================================ */
+.app-header {
+  background: rgba(18, 18, 22, 0.92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.8rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+}
+
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.brand-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-md);
+  background: var(--brand-orange);
+  color: #09090b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+  box-shadow: 0 0 20px rgba(249, 115, 22, 0.25);
+}
+
+.brand-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.brand-titles h1 {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.version-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 0.12rem 0.45rem;
+  border-radius: 4px;
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange);
+  border: 1px solid rgba(249, 115, 22, 0.3);
+}
+
+.brand-titles p {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.status-online {
+  background: var(--emerald-soft);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.status-online .status-dot {
+  background: var(--emerald);
+  box-shadow: 0 0 8px var(--emerald);
+}
+
+.status-offline {
+  background: var(--crimson-soft);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.status-offline .status-dot {
+  background: var(--crimson);
+}
+
+.btn-secondary-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-secondary-header:hover {
+  background: var(--bg-interactive);
+  border-color: var(--brand-orange);
+}
+
+/* ============================================================================
+   2. WORKSPACE PRINCIPAL (ARQUITECTURA DE 2 FILAS)
+   ============================================================================ */
+.workspace {
+  max-width: 1640px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  flex: 1;
+}
+
+.pos-top-grid {
+  display: grid;
+  grid-template-columns: 1.58fr 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.pos-bottom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.25rem;
+}
+
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1.15rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.9rem;
+  margin-bottom: 0.9rem;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.panel-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.panel-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-orange);
+  font-size: 1.1rem;
+}
+
+.panel-header h2 {
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.panel-header p {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* ============================================================================
+   3. SECCIÓN 1: CATÁLOGO DE PRODUCTOS (CON FILTROS Y GESTIÓN CRUD)
+   ============================================================================ */
+.catalog-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.38rem 0.65rem;
+}
+
+.search-box i {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.search-box input {
+  background: transparent;
+  border: none;
+  color: var(--text-main);
+  font-size: 0.78rem;
+  outline: none;
+  width: 170px;
+}
+
+.sku-counter,
+.count-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.btn-add-product {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--brand-orange);
+  color: #09090b;
+  border: none;
+  padding: 0.42rem 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-add-product:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+/* Barra de Píldoras de Categorías */
+.category-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.95rem;
+  flex-wrap: wrap;
+}
+
+.cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  padding: 0.34rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cat-pill:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+
+.cat-pill.active {
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange);
+  border-color: rgba(249, 115, 22, 0.45);
+}
+
+.productos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 0.75rem;
+}
+
+.product-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.85rem;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.65rem;
+  transition: all 0.14s ease;
+  position: relative;
+  user-select: none;
+}
+
+.product-item:hover {
+  border-color: var(--brand-orange);
+  background: var(--bg-interactive);
+  transform: translateY(-1px);
+}
+
+.product-item.in-cart {
+  border-color: var(--brand-orange);
+  box-shadow: inset 0 0 0 1px rgba(249, 115, 22, 0.35);
+}
+
+.product-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.product-head-right {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.product-icon-box {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  color: var(--text-main);
+  transition: all 0.15s ease;
+}
+
+.product-item:hover .product-icon-box,
+.product-item.in-cart .product-icon-box {
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange);
+  border-color: rgba(249, 115, 22, 0.4);
+}
+
+.product-sku-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  color: var(--text-dim);
+}
+
+.btn-edit-product {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-edit-product:hover {
+  background: var(--bg-surface);
+  color: var(--brand-orange);
+  border-color: var(--brand-orange);
+  transform: scale(1.06);
+}
+
+.product-qty-badge {
+  position: absolute;
+  top: -7px;
+  left: -7px;
+  background: var(--brand-orange);
+  color: #09090b;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.product-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.3;
+}
+
+.product-cat {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  margin-top: 0.15rem;
+}
+
+.product-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.product-price {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.product-add-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.product-item:hover .product-add-icon {
+  background: var(--brand-orange);
+  color: #09090b;
+  border-color: var(--brand-orange);
+}
+
+/* ============================================================================
+   4. SECCIÓN 2: ORDEN DE VENTA Y OPERACIONES RFID
+   ============================================================================ */
+.btn-clear-cart {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.74rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-clear-cart:hover {
+  border-color: var(--crimson);
+  color: #f87171;
+  background: var(--crimson-soft);
+}
+
+.cart-items-container {
+  min-height: 195px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.5rem;
+  margin-bottom: 0.9rem;
+}
+
+.cart-empty-state {
+  height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--text-dim);
+  padding: 1rem;
+}
+
+.cart-empty-state i {
+  font-size: 1.75rem;
+  margin-bottom: 0.35rem;
+  color: var(--border-strong);
+}
+
+.cart-empty-state p {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.cart-empty-state span {
+  font-size: 0.73rem;
+  max-width: 240px;
+  margin-top: 0.15rem;
+}
+
+.cart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+}
+
+.cart-row:last-child {
+  border-bottom: none;
+}
+
+.cart-row-left {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.cart-row-icon {
+  color: var(--brand-orange);
+  font-size: 0.95rem;
+}
+
+.cart-row-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cart-row-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.qty-controls {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+}
+
+.btn-qty {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.btn-qty:hover {
+  color: var(--text-main);
+  background: var(--bg-interactive);
+}
+
+.qty-number {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0 0.4rem;
+}
+
+.cart-row-subtotal {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  min-width: 62px;
+  text-align: right;
+}
+
+/* Resumen financiero */
+.checkout-summary {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.8rem 0.95rem;
+  margin-bottom: 0.85rem;
+}
+
+.summary-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  margin-bottom: 0.35rem;
+}
+
+.summary-line:last-child {
+  margin-bottom: 0;
+}
+
+.summary-label {
+  color: var(--text-muted);
+}
+
+.summary-val-mono {
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.summary-val-emerald {
+  font-family: 'JetBrains Mono', monospace;
+  color: #34d399;
+  font-weight: 700;
+}
+
+.summary-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 0.55rem 0;
+}
+
+.summary-total span {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.summary-total strong {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+/* Banner de estado del lector RC522 */
+.rfid-state-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  margin-bottom: 0.85rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  transition: all 0.2s ease;
+}
+
+.rfid-state-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.rfid-state-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rfid-state-text strong {
+  display: block;
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+}
+
+.rfid-state-text p {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.rfid-state-box.state-waiting-accumulate {
+  background: var(--emerald-soft);
+  border-color: var(--emerald);
+}
+
+.rfid-state-box.state-waiting-accumulate .rfid-state-icon {
+  background: var(--emerald);
+  color: #052e16;
+  border-color: var(--emerald);
+  animation: rfidPulse 1.4s infinite ease-in-out;
+}
+
+.rfid-state-box.state-waiting-pay {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+
+.rfid-state-box.state-waiting-pay .rfid-state-icon {
+  background: var(--blue);
+  color: #eff6ff;
+  border-color: var(--blue);
+  animation: rfidPulse 1.4s infinite ease-in-out;
+}
+
+@keyframes rfidPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+.btn-abort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: var(--bg-canvas);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  padding: 0.35rem 0.65rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.73rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-abort:hover {
+  background: var(--crimson-soft);
+}
+
+/* Botones de acción POS */
+.pos-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
+.btn-pos {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.8rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: all 0.15s ease;
+}
+
+.btn-pos:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+.btn-pos-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+.btn-pos-content strong {
+  display: block;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+
+.btn-pos-content span {
+  font-size: 0.69rem;
+  opacity: 0.85;
+}
+
+.btn-pos-accumulate {
+  background: var(--emerald);
+  color: #042f1e;
+}
+
+.btn-pos-accumulate .btn-pos-icon {
+  background: rgba(0, 0, 0, 0.14);
+  color: #042f1e;
+}
+
+.btn-pos-accumulate:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.btn-pos-pay {
+  background: var(--blue);
+  color: #eff6ff;
+}
+
+.btn-pos-pay .btn-pos-icon {
+  background: rgba(0, 0, 0, 0.18);
+  color: #ffffff;
+}
+
+.btn-pos-pay:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.btn-pos-general {
+  grid-column: 1 / -1;
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.btn-pos-general .btn-pos-icon {
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange);
+}
+
+.btn-pos-general:hover:not(:disabled) {
+  background: var(--bg-interactive);
+  border-color: var(--brand-orange);
+  transform: translateY(-1px);
+}
+
+/* ============================================================================
+   5. SECCIÓN 3: TABLA DE TARJETAS RFID REGISTRADAS
+   ============================================================================ */
+.data-table-container {
+  max-height: 250px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.data-table th,
+.data-table td {
+  padding: 0.65rem 0.85rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.data-table th {
+  background: var(--bg-elevated);
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  position: sticky;
+  top: 0;
+}
+
+.data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.uid-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.18rem 0.5rem;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+}
+
+.uid-badge i {
+  color: var(--brand-orange);
+}
+
+.points-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  color: #34d399;
+}
+
+.col-right {
+  text-align: right !important;
+}
+
+.col-center {
+  text-align: center !important;
+}
+
+/* ============================================================================
+   6. SECCIÓN 4: BITÁCORA EN VIVO ESTILO TERMINAL
+   ============================================================================ */
+.btn-clear-terminal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.73rem;
+  cursor: pointer;
+}
+
+.btn-clear-terminal:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+
+.terminal-console {
+  height: 250px;
+  overflow-y: auto;
+  background: #060608;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.65rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.log-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.42rem 0.6rem;
+  border-radius: 5px;
+  background: #0d0d11;
+  border-left: 2px solid var(--border-strong);
+}
+
+.log-row.log-exito {
+  border-left-color: var(--emerald);
+}
+
+.log-row.log-error {
+  border-left-color: var(--crimson);
+  background: rgba(239, 68, 68, 0.07);
+}
+
+.log-row.log-info {
+  border-left-color: var(--blue);
+}
+
+.log-icon {
+  font-size: 0.9rem;
+  margin-top: 0.05rem;
+  flex-shrink: 0;
+}
+
+.log-exito .log-icon {
+  color: var(--emerald);
+}
+
+.log-error .log-icon {
+  color: var(--crimson);
+}
+
+.log-info .log-icon {
+  color: var(--blue);
+}
+
+.log-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.log-time {
+  color: var(--text-dim);
+  margin-right: 0.45rem;
+}
+
+.log-status-tag {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.05rem 0.35rem;
+  border-radius: 3px;
+  margin-right: 0.45rem;
+}
+
+.log-exito .log-status-tag {
+  background: var(--emerald-soft);
+  color: #34d399;
+}
+
+.log-error .log-status-tag {
+  background: var(--crimson-soft);
+  color: #f87171;
+}
+
+.log-info .log-status-tag {
+  background: var(--blue-soft);
+  color: #60a5fa;
+}
+
+.log-text {
+  color: #e4e4e7;
+  word-break: break-word;
+}
+
+/* ============================================================================
+   7. MODALES: COMPRA COMPLETADA, PRODUCTO CRUD Y SEGURIDAD RFID
+   ============================================================================ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 5, 7, 0.82);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 1rem;
+}
+
+.modal-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 440px;
+  padding: 1.35rem;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75);
+  animation: modalPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.modal-card-wide {
+  max-width: 510px;
+}
+
+@keyframes modalPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Modal de Comprobante de Compra Exitosa */
+.receipt-modal-card {
+  padding: 0;
+  overflow: hidden;
+  max-width: 430px;
+}
+
+.receipt-hero {
+  padding: 1.6rem 1.4rem 1.3rem;
+  text-align: center;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.receipt-hero.receipt-success {
+  background: radial-gradient(circle at top, rgba(16, 185, 129, 0.2), transparent 72%);
+}
+
+.receipt-hero.receipt-rejected {
+  background: radial-gradient(circle at top, rgba(239, 68, 68, 0.22), transparent 72%);
+}
+
+.receipt-icon-circle {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  margin: 0 auto 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  box-shadow: 0 0 25px rgba(16, 185, 129, 0.25);
+}
+
+.receipt-rejected .receipt-icon-circle {
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  border-color: rgba(239, 68, 68, 0.4);
+  box-shadow: 0 0 25px rgba(239, 68, 68, 0.25);
+}
+
+.receipt-type-tag {
+  display: inline-block;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  margin-bottom: 0.5rem;
+}
+
+.receipt-hero h3 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.receipt-hero p {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+}
+
+.receipt-body {
+  padding: 1.25rem 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.82rem;
+}
+
+.r-label {
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.r-val {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.r-val-mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.r-val-highlight {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: #34d399;
+}
+
+.r-val-highlight.is-deduct {
+  color: #60a5fa;
+}
+
+.r-val-highlight.is-error {
+  color: #f87171;
+}
+
+.receipt-divider {
+  height: 1px;
+  border-top: 1px dashed var(--border-strong);
+  margin: 0.35rem 0;
+}
+
+.receipt-total-balance {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.receipt-total-balance span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.receipt-total-balance strong {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #34d399;
+}
+
+.receipt-footer {
+  padding: 0 1.4rem 1.35rem;
+}
+
+.btn-full {
+  width: 100%;
+  justify-content: center;
+  padding: 0.75rem !important;
+  font-size: 0.85rem !important;
+}
+
+/* Modal Formulario Producto & Usuario */
+.modal-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+  padding: 0.85rem;
+  border-radius: var(--radius-md);
+  background: var(--crimson-soft);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  margin-bottom: 1.1rem;
+}
+
+.modal-banner.manual-mode {
+  background: var(--brand-orange-soft);
+  border-color: rgba(249, 115, 22, 0.35);
+}
+
+.modal-banner-icon {
+  font-size: 1.35rem;
+  color: var(--crimson);
+}
+
+.modal-banner.manual-mode .modal-banner-icon {
+  color: var(--brand-orange);
+}
+
+.modal-banner-body h3 {
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.modal-banner-body p {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 0.2rem;
+}
+
+.modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.form-row-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.field-group label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.field-group input,
+.modal-select {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.75rem;
+  color: var(--text-main);
+  font-size: 0.86rem;
+  font-family: inherit;
+  outline: none;
+}
+
+.field-group input:focus,
+.modal-select:focus {
+  border-color: var(--brand-orange);
+}
+
+#input-uid-nuevo,
+#input-prod-sku {
+  font-family: 'JetBrains Mono', monospace;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--brand-orange);
+}
+
+#input-prod-sku[readonly] {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  user-select: none;
+}
+
+/* Selector de iconos vectoriales */
+.icon-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.45rem;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem;
+}
+
+.icon-option {
+  height: 36px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.icon-option:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+
+.icon-option.selected {
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange);
+  border-color: var(--brand-orange);
+}
+
+.modal-error {
+  font-size: 0.76rem;
+  color: #f87171;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.modal-footer-split {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.modal-footer-right {
+  display: flex;
+  gap: 0.6rem;
+  margin-left: auto;
+}
+
+.btn-modal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.95rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.btn-modal-cancel {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border-color: var(--border-subtle);
+}
+
+.btn-modal-submit {
+  background: var(--brand-orange);
+  color: #09090b;
+}
+
+.btn-modal-danger {
+  background: var(--crimson-soft);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.btn-modal-danger:hover {
+  background: var(--crimson);
+  color: #ffffff;
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 1120px) {
+  .pos-top-grid,
+  .pos-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+}

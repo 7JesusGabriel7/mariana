@@ -1,0 +1,6 @@
+node_modules/
+.env
+.DS_Store
+firmware_esp32/.pio/
+firmware_esp32/.vscode/
+

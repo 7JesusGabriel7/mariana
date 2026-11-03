@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ferretería POS &amp; Lealtad IoT — Sistema RFID</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/remixicon@4.3.0/fonts/remixicon.css" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- ENCABEZADO PRINCIPAL -->
+  <header class="app-header">
+    <div class="header-brand">
+      <div class="brand-logo">
+        <i class="ri-tools-fill"></i>
+      </div>
+      <div class="brand-titles">
+        <div class="brand-title-row">
+          <h1>FERRETERÍA POS</h1>
+          <span class="version-tag">IOT RFID v2.0</span>
+        </div>
+        <p>Terminal de Punto de Venta y Fidelización — ESP32 &amp; RC522</p>
+      </div>
+    </div>
+
+    <!-- INDICADORES DE CONEXIÓN (ESP32 FÍSICO + SERVIDOR) -->
+    <div class="header-actions">
+      <div id="esp32-badge" class="status-pill status-offline" title="Estado de enlace con el microcontrolador ESP32">
+        <span class="status-dot"></span>
+        <i class="ri-router-line"></i>
+        <span id="esp32-text">ESP32 Desconectado</span>
+      </div>
+
+      <div id="socket-badge" class="status-pill status-offline" title="Estado del canal de tiempo real Socket.IO">
+        <span class="status-dot"></span>
+        <i class="ri-broadcast-line"></i>
+        <span id="socket-text">Servidor Offline</span>
+      </div>
+
+      <button id="btn-abrir-modal-manual" class="btn btn-secondary-header">
+        <i class="ri-id-card-line"></i>
+        <span>Registrar UID</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- CONTENEDOR PRINCIPAL -->
+  <main class="workspace">
+    <!-- FILA SUPERIOR: SECCIÓN 1 (CATÁLOGO) + SECCIÓN 2 (CAJA Y ACCIONES RFID) -->
+    <div class="pos-top-grid">
+      <!-- SECCIÓN 1: CATÁLOGO DE PRODUCTOS (CON GESTIÓN AGREGAR / EDITAR) -->
+      <section class="panel catalog-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <div class="panel-icon"><i class="ri-store-2-line"></i></div>
+            <div>
+              <h2>Catálogo de Productos</h2>
+              <p>Haz clic en un producto para sumarlo a la venta o en el icono de lápiz para editarlo</p>
+            </div>
+          </div>
+
+          <div class="catalog-toolbar">
+            <div class="search-box">
+              <i class="ri-search-line"></i>
+              <input type="text" id="input-buscar-producto" placeholder="Buscar por nombre o SKU..." />
+            </div>
+            <span id="catalogo-contador" class="sku-counter">15 SKUs</span>
+            <button id="btn-nuevo-producto" class="btn-add-product">
+              <i class="ri-add-line"></i>
+              <span>Nuevo Producto</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Filtros rápidos por categoría -->
+        <div id="categorias-bar" class="category-pills">
+          <button class="cat-pill active" data-cat="TODOS">
+            <i class="ri-apps-2-line"></i> Todos
+          </button>
+          <button class="cat-pill" data-cat="Herramienta">
+            <i class="ri-hammer-line"></i> Herramientas
+          </button>
+          <button class="cat-pill" data-cat="Electricidad">
+            <i class="ri-flashlight-line"></i> Eléctrico
+          </button>
+          <button class="cat-pill" data-cat="Medición">
+            <i class="ri-ruler-2-line"></i> Medición y Corte
+          </button>
+          <button class="cat-pill" data-cat="Seguridad">
+            <i class="ri-shield-check-line"></i> Seguridad y Pintura
+          </button>
+        </div>
+
+        <div id="productos-grid" class="productos-grid">
+          <!-- Renderizado dinámico desde app.js -->
+        </div>
+      </section>
+
+      <!-- SECCIÓN 2: TERMINAL DE CAJA Y OPERACIONES DE LEALTAD -->
+      <section class="panel checkout-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <div class="panel-icon"><i class="ri-shopping-bag-3-line"></i></div>
+            <div>
+              <h2>Orden de Venta</h2>
+              <p>Cálculo de importe y puntos RFID</p>
+            </div>
+          </div>
+          <button id="btn-vaciar-carrito" class="btn-clear-cart" title="Vaciar orden actual">
+            <i class="ri-delete-bin-6-line"></i>
+            <span>Limpiar</span>
+          </button>
+        </div>
+
+        <!-- Lista de productos en el carrito -->
+        <div id="carrito-lista" class="cart-items-container">
+          <div class="cart-empty-state">
+            <i class="ri-inbox-archive-line"></i>
+            <p>Orden sin artículos</p>
+            <span>Haz clic en los productos del catálogo para sumarlos al total.</span>
+          </div>
+        </div>
+
+        <!-- Resumen Financiero y de Lealtad -->
+        <div class="checkout-summary">
+          <div class="summary-line">
+            <span class="summary-label">Artículos en orden</span>
+            <span id="total-articulos" class="summary-val-mono">0 unidades</span>
+          </div>
+          <div class="summary-line">
+            <span class="summary-label">Bonificación Acumulable (15%)</span>
+            <span id="puntos-acumular-preview" class="summary-val-emerald">+0.00 PTS</span>
+          </div>
+          <div class="summary-divider"></div>
+          <div class="summary-line summary-total">
+            <span>TOTAL OPERACIÓN</span>
+            <strong id="total-monto">$0.00</strong>
+          </div>
+        </div>
+
+        <!-- Estado del Lector RC522 ("Esperando Tarjeta...") -->
+        <div id="estado-lector-banner" class="rfid-state-box state-idle">
+          <div class="rfid-state-left">
+            <div id="reader-icon-wrap" class="rfid-state-icon">
+              <i id="reader-icon" class="ri-rfid-line"></i>
+            </div>
+            <div class="rfid-state-text">
+              <strong id="reader-title">LECTOR RC522 EN REPOSO</strong>
+              <p id="reader-subtitle">Agrega productos y selecciona una operación.</p>
+            </div>
+          </div>
+          <button id="btn-cancelar-espera" class="btn-abort hidden">
+            <i class="ri-close-line"></i>
+            <span>Cancelar</span>
+          </button>
+        </div>
+
+        <!-- Botones de Acción (Acumular Puntos / Pagar con Puntos / Cliente en General) -->
+        <div class="pos-actions">
+          <button id="btn-acumular" class="btn-pos btn-pos-accumulate" disabled>
+            <div class="btn-pos-icon"><i class="ri-award-line"></i></div>
+            <div class="btn-pos-content">
+              <strong>ACUMULAR PUNTOS</strong>
+              <span>Abonar 15% de la compra</span>
+            </div>
+          </button>
+
+          <button id="btn-pagar" class="btn-pos btn-pos-pay" disabled>
+            <div class="btn-pos-icon"><i class="ri-bank-card-2-line"></i></div>
+            <div class="btn-pos-content">
+              <strong>PAGAR CON PUNTOS</strong>
+              <span>Descontar del saldo RFID</span>
+            </div>
+          </button>
+
+          <button id="btn-cobro-general" class="btn-pos btn-pos-general" disabled>
+            <div class="btn-pos-icon"><i class="ri-cash-line"></i></div>
+            <div class="btn-pos-content">
+              <strong>SOLO PAGAR — CLIENTE EN GENERAL</strong>
+              <span>Cobro directo sin tarjeta RFID (Los puntos de esta compra se pierden)</span>
+            </div>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- FILA INFERIOR: SECCIÓN 3 (USUARIOS REGISTRADOS) + SECCIÓN 4 (BITÁCORA EN VIVO) -->
+    <div class="pos-bottom-grid">
+      <!-- SECCIÓN 3: TABLA DE USUARIOS REGISTRADOS -->
+      <section class="panel users-panel">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <div class="panel-icon"><i class="ri-group-line"></i></div>
+            <div>
+              <h2>Tarjetas RFID Registradas</h2>
+              <p>Base de datos de clientes en MongoDB</p>
+            </div>
+          </div>
+          <span id="usuarios-contador" class="count-pill">0 registros</span>
+        </div>
+
+        <div class="data-table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>UID Tarjeta</th>
+                <th>Titular Registrado</th>
+                <th class="col-right">Saldo Disponible</th>
+              </tr>
+            </thead>
+            <tbody id="tabla-usuarios-body">
+              <!-- Renderizado dinámico desde app.js -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECCIÓN 4: BITÁCORA EN VIVO ESTILO TERMINAL -->
+      <section class="panel terminal-panel">
+        <div class="panel-header terminal-panel-header">
+          <div class="panel-title-group">
+            <div class="panel-icon"><i class="ri-terminal-box-line"></i></div>
+            <div>
+              <h2>Bitácora de Eventos en Vivo</h2>
+              <p>Flujo bidireccional ESP32 &lt;-&gt; Node.js &lt;-&gt; Socket.IO</p>
+            </div>
+          </div>
+          <button id="btn-limpiar-bitacora" class="btn-clear-terminal">
+            <i class="ri-eraser-line"></i>
+            <span>Limpiar consola</span>
+          </button>
+        </div>
+
+        <div id="terminal-log" class="terminal-console">
+          <!-- Eventos en tiempo real -->
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ==========================================================================
+       MODAL 1: COMPRA COMPLETADA EXITOSAMENTE (COMPROBANTE DE OPERACIÓN RFID)
+       ========================================================================== -->
+  <div id="modal-transaccion" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card receipt-modal-card">
+      <div id="receipt-header-box" class="receipt-hero receipt-success">
+        <div class="receipt-icon-circle">
+          <i id="receipt-icon" class="ri-checkbox-circle-fill"></i>
+        </div>
+        <span id="receipt-badge" class="receipt-type-tag">OPERACIÓN APROBADA</span>
+        <h3 id="receipt-title">¡Compra Completada Exitosamente!</h3>
+        <p id="receipt-subtitle">La transacción RFID se procesó y guardó en MongoDB.</p>
+      </div>
+
+      <div class="receipt-body">
+        <div class="receipt-row">
+          <span class="r-label"><i class="ri-user-3-line"></i> Cliente</span>
+          <strong id="rec-cliente" class="r-val">—</strong>
+        </div>
+        <div class="receipt-row">
+          <span class="r-label"><i class="ri-rfid-line"></i> UID Tarjeta RFID</span>
+          <span id="rec-uid" class="uid-badge">—</span>
+        </div>
+        <div class="receipt-row">
+          <span class="r-label"><i class="ri-shopping-cart-2-line"></i> Total de Compra</span>
+          <strong id="rec-total" class="r-val-mono">$0.00</strong>
+        </div>
+        <div class="receipt-row">
+          <span class="r-label"><i class="ri-history-line"></i> Saldo Anterior</span>
+          <span id="rec-saldo-ant" class="r-val-mono">0.00 PTS</span>
+        </div>
+        <div class="receipt-row">
+          <span id="rec-mov-label" class="r-label"><i class="ri-exchange-funds-line"></i> Puntos Abonados</span>
+          <strong id="rec-mov-val" class="r-val-highlight">+0.00 PTS</strong>
+        </div>
+
+        <div class="receipt-divider"></div>
+
+        <div class="receipt-total-balance">
+          <span>NUEVO SALDO EN TARJETA</span>
+          <strong id="rec-saldo-nuevo">0.00 PTS</strong>
+        </div>
+      </div>
+
+      <div class="modal-footer receipt-footer">
+        <button type="button" id="btn-cerrar-transaccion" class="btn-modal btn-modal-submit btn-full">
+          <i class="ri-check-double-line"></i>
+          <span>Aceptar y Continuar</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       MODAL 2: AGREGAR / EDITAR PRODUCTO DEL CATÁLOGO
+       ========================================================================== -->
+  <div id="modal-producto" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-banner manual-mode">
+        <div class="modal-banner-icon">
+          <i id="modal-prod-icono-header" class="ri-box-3-line"></i>
+        </div>
+        <div class="modal-banner-body">
+          <h3 id="modal-prod-titulo">Agregar Nuevo Producto</h3>
+          <p id="modal-prod-subtitulo">Configura los datos del artículo para el catálogo de la ferretería.</p>
+        </div>
+      </div>
+
+      <form id="form-producto" class="modal-form">
+        <input type="hidden" id="input-prod-id" />
+
+        <div class="form-row-2col">
+          <div class="field-group">
+            <label for="input-prod-sku">
+              <i class="ri-lock-2-line"></i> Código SKU (Fijo)
+            </label>
+            <input
+              type="text"
+              id="input-prod-sku"
+              readonly
+              title="El código SKU es fijo y asignado automáticamente"
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="input-prod-precio">
+              <i class="ri-money-dollar-circle-line"></i> Precio Unitario ($)
+            </label>
+            <input
+              type="number"
+              id="input-prod-precio"
+              required
+              min="0.5"
+              step="0.5"
+              placeholder="Ej. 150.00"
+            />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="input-prod-nombre">
+            <i class="ri-price-tag-3-line"></i> Nombre del Artículo
+          </label>
+          <input
+            type="text"
+            id="input-prod-nombre"
+            required
+            placeholder="Ej. Esmeriladora Angular 4-1/2 850W"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="input-prod-categoria">
+            <i class="ri-folder-3-line"></i> Categoría
+          </label>
+          <select id="input-prod-categoria" class="modal-select">
+            <option value="Herramienta Manual">Herramienta Manual</option>
+            <option value="Herramienta Eléctrica">Herramienta Eléctrica</option>
+            <option value="Fijación">Fijación</option>
+            <option value="Electricidad">Electricidad</option>
+            <option value="Plomería / Mecánica">Plomería / Mecánica</option>
+            <option value="Medición">Medición</option>
+            <option value="Corte">Corte</option>
+            <option value="Accesorios">Accesorios</option>
+            <option value="Seguridad">Seguridad</option>
+            <option value="Seguridad Industrial">Seguridad Industrial</option>
+            <option value="Abrasivos">Abrasivos</option>
+            <option value="Pinturas">Pinturas</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label><i class="ri-shape-line"></i> Selecciona un Icono</label>
+          <input type="hidden" id="input-prod-icono" value="ri-tools-line" />
+          <div id="icon-picker-grid" class="icon-picker-grid">
+            <!-- Iconos generados dinámicamente en app.js -->
+          </div>
+        </div>
+
+        <p id="modal-prod-error" class="modal-error hidden"></p>
+
+        <div class="modal-footer modal-footer-split">
+          <button type="button" id="btn-eliminar-producto" class="btn-modal btn-modal-danger hidden">
+            <i class="ri-delete-bin-line"></i>
+            <span>Eliminar</span>
+          </button>
+          <div class="modal-footer-right">
+            <button type="button" id="btn-cerrar-modal-prod" class="btn-modal btn-modal-cancel">
+              Cancelar
+            </button>
+            <button type="submit" class="btn-modal btn-modal-submit">
+              <i class="ri-save-3-line"></i>
+              <span>Guardar Producto</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       MODAL 3: SEGURIDAD RFID — ALERTA DE UID DESCONOCIDO / NUEVO REGISTRO
+       ========================================================================== -->
+  <div id="modal-registro" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div id="modal-alert-banner" class="modal-banner">
+        <div class="modal-banner-icon">
+          <i id="modal-icono" class="ri-alarm-warning-line"></i>
+        </div>
+        <div class="modal-banner-body">
+          <h3 id="modal-titulo">Tarjeta RFID No Autorizada</h3>
+          <p id="modal-subtitulo">
+            El UID leído no existe en la base de datos. Registra un titular para autorizar la tarjeta.
+          </p>
+        </div>
+      </div>
+
+      <form id="form-registro-usuario" class="modal-form">
+        <div class="field-group">
+          <label for="input-uid-nuevo">
+            <i class="ri-rfid-line"></i> UID de Tarjeta (Hexadecimal)
+          </label>
+          <input
+            type="text"
+            id="input-uid-nuevo"
+            name="uid_tarjeta"
+            required
+            placeholder="Ej. A1B2C3D4"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="input-nombre-nuevo">
+            <i class="ri-user-3-line"></i> Nombre del Cliente
+          </label>
+          <input
+            type="text"
+            id="input-nombre-nuevo"
+            name="nombre"
+            required
+            placeholder="Ej. Roberto Sánchez"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="field-group">
+          <label for="input-puntos-iniciales">
+            <i class="ri-copper-coin-line"></i> Saldo Inicial de Puntos
+          </label>
+          <input
+            type="number"
+            id="input-puntos-iniciales"
+            name="puntos_actuales"
+            value="0"
+            min="0"
+            step="0.01"
+          />
+        </div>
+
+        <p id="modal-error-msg" class="modal-error hidden"></p>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cerrar-modal" class="btn-modal btn-modal-cancel">
+            Cancelar
+          </button>
+          <button type="submit" class="btn-modal btn-modal-submit">
+            <i class="ri-check-line"></i>
+            <span>Guardar y Autorizar UID</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
