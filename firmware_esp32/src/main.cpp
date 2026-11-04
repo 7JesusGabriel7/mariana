@@ -12,7 +12,7 @@
 // 1. CONFIGURACION POR DEFECTO Y ALMACENAMIENTO NVS (PREFERENCES)
 // ============================================================================
 const char* AP_SSID_PORTAL      = "Ferreteria-ESP32-WiFi";
-const char* DEFAULT_SERVER_URL  = "http://192.168.1.81:3000";
+const char* DEFAULT_SERVER_URL  = "https://iot-hxba.onrender.com";
 
 Preferences preferences;
 String wifiSsid   = "";
@@ -316,15 +316,18 @@ bool conectarWiFiGuardado() {
 // ============================================================================
 
 int realizarPeticionGET(const String& url, int timeoutMs, String* respuestaOut = nullptr) {
-  HTTPClient http;
-  http.setTimeout(timeoutMs);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-
   int httpCode = -1;
 
   if (url.startsWith("https://")) {
+    // IMPORTANTE: secureClient debe declararse ANTES de HTTPClient http
+    // para que ~HTTPClient() se destruya primero mientras secureClient sigue vivo.
     WiFiClientSecure secureClient;
-    secureClient.setInsecure(); // Permite conectar a Render HTTPS sin certificado raiz manual
+    secureClient.setInsecure();
+
+    HTTPClient http;
+    http.setTimeout(timeoutMs);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+
     if (http.begin(secureClient, url)) {
       httpCode = http.GET();
       if (httpCode > 0 && respuestaOut != nullptr) {
@@ -333,7 +336,13 @@ int realizarPeticionGET(const String& url, int timeoutMs, String* respuestaOut =
       http.end();
     }
   } else {
+    // IMPORTANTE: plainClient debe declararse ANTES de HTTPClient http
     WiFiClient plainClient;
+
+    HTTPClient http;
+    http.setTimeout(timeoutMs);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+
     if (http.begin(plainClient, url)) {
       httpCode = http.GET();
       if (httpCode > 0 && respuestaOut != nullptr) {
