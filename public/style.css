@@ -1469,6 +1469,181 @@ body {
   color: #ffffff;
 }
 
+.btn-modal:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Botón Cancelar Compra en Caja */
+.btn-pos-cancel {
+  grid-column: 1 / -1;
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+.btn-pos-cancel:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: var(--crimson);
+}
+
+.btn-pos-cancel .btn-pos-icon {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+/* Sección de Pago Complementario en Efectivo (Cuando faltan puntos) */
+.cash-complement-box {
+  margin-top: 0.9rem;
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-md);
+  background: rgba(249, 115, 22, 0.07);
+  border: 1px solid rgba(249, 115, 22, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.cash-complement-header {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.cash-complement-header > i {
+  font-size: 1.4rem;
+  color: var(--brand-orange);
+}
+
+.cash-complement-header strong {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+}
+
+.cash-complement-header p {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.cash-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.cash-input-group label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.faltante-pill {
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.cash-input-wrapper {
+  display: flex;
+  align-items: center;
+  background: var(--bg-main);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0 0.75rem;
+}
+
+.cash-input-wrapper:focus-within {
+  border-color: var(--brand-orange);
+}
+
+.currency-prefix {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--brand-orange);
+  font-size: 1rem;
+  margin-right: 0.35rem;
+}
+
+.cash-input-wrapper input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  padding: 0.55rem 0;
+}
+
+.quick-bills-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.bill-pill {
+  flex: 1;
+  min-width: 52px;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.bill-pill:hover {
+  border-color: var(--brand-orange);
+  color: var(--text-primary);
+  background: rgba(249, 115, 22, 0.14);
+}
+
+.cash-change-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.cash-change-banner.is-insufficient {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.cash-change-banner span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.cash-change-banner strong {
+  font-family: var(--font-mono);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #34d399;
+}
+
+.cash-change-banner.is-insufficient strong {
+  color: #f87171;
+  font-size: 0.92rem;
+}
+
 .hidden {
   display: none !important;
 }

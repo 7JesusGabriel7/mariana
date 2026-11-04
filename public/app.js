@@ -52,6 +52,7 @@ const dom = {
   btnAcumular: document.getElementById('btn-acumular'),
   btnPagar: document.getElementById('btn-pagar'),
   btnCobroGeneral: document.getElementById('btn-cobro-general'),
+  btnCancelarCompra: document.getElementById('btn-cancelar-compra'),
   btnCancelarEspera: document.getElementById('btn-cancelar-espera'),
   readerBanner: document.getElementById('estado-lector-banner'),
   readerIcon: document.getElementById('reader-icon'),
@@ -75,7 +76,19 @@ const dom = {
   recSaldoAnt: document.getElementById('rec-saldo-ant'),
   recMovLabel: document.getElementById('rec-mov-label'),
   recMovVal: document.getElementById('rec-mov-val'),
+  recExtraEfectivoRow: document.getElementById('rec-extra-efectivo-row'),
+  recExtraEfectivoVal: document.getElementById('rec-extra-efectivo-val'),
+  recBalanceLabel: document.getElementById('rec-balance-label'),
   recSaldoNuevo: document.getElementById('rec-saldo-nuevo'),
+  cashComplementBox: document.getElementById('cash-complement-box'),
+  labelFaltanteExacto: document.getElementById('label-faltante-exacto'),
+  inputEfectivoRecibido: document.getElementById('input-efectivo-recibido'),
+  btnBillExacto: document.getElementById('btn-bill-exacto'),
+  cashChangeBanner: document.getElementById('cash-change-banner'),
+  cashChangeLabel: document.getElementById('cash-change-label'),
+  cashChangeAmount: document.getElementById('cash-change-amount'),
+  btnCancelarCompraModal: document.getElementById('btn-cancelar-compra-modal'),
+  btnConfirmarPagoMixto: document.getElementById('btn-confirmar-pago-mixto'),
   btnCerrarTransaccion: document.getElementById('btn-cerrar-transaccion'),
 
   // Modal 2: Agregar / Editar Producto
@@ -292,12 +305,14 @@ function renderizarCarrito() {
     dom.btnAcumular.disabled = true;
     dom.btnPagar.disabled = true;
     dom.btnCobroGeneral.disabled = true;
+    dom.btnCancelarCompra.disabled = true;
     return;
   }
 
   dom.btnAcumular.disabled = false;
   dom.btnPagar.disabled = false;
   dom.btnCobroGeneral.disabled = false;
+  dom.btnCancelarCompra.disabled = false;
 
   dom.carritoLista.innerHTML = '';
   carrito.forEach((item) => {
@@ -401,16 +416,50 @@ function cerrarModalProducto() {
 }
 
 // ============================================================================
-// 4. MODAL DE COMPRA COMPLETADA EXITOSAMENTE (COMPROBANTE RFID)
+// 4. MODAL DE COMPRA COMPLETADA EXITOSAMENTE Y PAGO MIXTO (PUNTOS + EFECTIVO)
 // ============================================================================
 
+let contextoPagoMixto = null;
+
+function actualizarCalculoCambioMixto() {
+  if (!contextoPagoMixto) return;
+
+  const faltante = Number(contextoPagoMixto.faltante || 0);
+  const recibidoRaw = dom.inputEfectivoRecibido.value;
+  const recibido = recibidoRaw === '' ? 0 : Number(recibidoRaw);
+
+  if (isNaN(recibido) || recibido < faltante) {
+    const restaTodavia = Math.max(0, faltante - (isNaN(recibido) ? 0 : recibido));
+    dom.cashChangeBanner.classList.add('is-insufficient');
+    dom.cashChangeLabel.textContent = 'EFECTIVO INSUFICIENTE (AÚN FALTA POR CUBRIR)';
+    dom.cashChangeAmount.textContent = `Faltan $${restaTodavia.toFixed(2)}`;
+    dom.btnConfirmarPagoMixto.disabled = true;
+  } else {
+    const cambio = Number((recibido - faltante).toFixed(2));
+    dom.cashChangeBanner.classList.remove('is-insufficient');
+    dom.cashChangeLabel.textContent = 'CAMBIO A DEVOLVER AL CLIENTE';
+    dom.cashChangeAmount.textContent = `$${cambio.toFixed(2)}`;
+    dom.btnConfirmarPagoMixto.disabled = false;
+  }
+}
+
 function mostrarModalCompraExitosa(resultado) {
+  contextoPagoMixto = null;
   const esAcumular = resultado.accion === 'ACUMULAR';
   const esGeneral = resultado.accion === 'GENERAL';
+  const esPagoMixto = resultado.accion === 'PAGO_MIXTO';
   const u = resultado.usuario || {};
   const totalCompra = Number(resultado.compra?.total || 0);
   const saldoAnt = Number(u.saldo_anterior || 0);
   const saldoNuevo = Number(u.puntos_actuales || 0);
+
+  // Ocultar controles de pago complementario y mostrar botón Aceptar
+  dom.cashComplementBox.classList.add('hidden');
+  dom.btnCancelarCompraModal.classList.add('hidden');
+  dom.btnConfirmarPagoMixto.classList.add('hidden');
+  dom.btnCerrarTransaccion.classList.remove('hidden');
+  dom.recExtraEfectivoRow.classList.add('hidden');
+  dom.recBalanceLabel.textContent = 'NUEVO SALDO EN TARJETA';
 
   dom.receiptHeaderBox.className = 'receipt-hero receipt-success';
   dom.receiptIcon.className = 'ri-checkbox-circle-fill';
@@ -429,6 +478,34 @@ function mostrarModalCompraExitosa(resultado) {
     dom.recMovVal.textContent = `${perdidos.toFixed(2)} PTS (No acumulados)`;
     dom.recMovVal.className = 'r-val-highlight is-error';
     dom.recSaldoNuevo.textContent = 'SIN MEMBRESÍA';
+
+    dom.modalTransaccion.classList.remove('hidden');
+    setTimeout(() => dom.btnCerrarTransaccion.focus(), 60);
+    return;
+  }
+
+  if (esPagoMixto) {
+    const descontados = Number(u.puntos_descontados || 0);
+    const faltanteEfec = Number(resultado.compra?.faltante_efectivo || 0);
+    const recibidoEfec = Number(resultado.compra?.efectivo_recibido || 0);
+    const cambioEfec = Number(resultado.compra?.cambio_entregado || 0);
+
+    dom.receiptBadge.textContent = 'PAGO MIXTO (PUNTOS + EFECTIVO)';
+    dom.receiptSubtitle.textContent =
+      'Se descontaron los puntos disponibles de la tarjeta y el faltante se cubrió en efectivo.';
+    dom.recCliente.textContent = u.nombre || 'Cliente';
+    dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
+    dom.recTotal.textContent = `$${totalCompra.toFixed(2)}`;
+    dom.recSaldoAnt.textContent = `${saldoAnt.toFixed(2)} PTS`;
+    dom.recMovLabel.innerHTML = '<i class="ri-bank-card-2-line"></i> Puntos Usados + Faltante';
+    dom.recMovVal.textContent = `-${descontados.toFixed(2)} PTS + $${faltanteEfec.toFixed(2)} Efec.`;
+    dom.recMovVal.className = 'r-val-highlight is-deduct';
+
+    dom.recExtraEfectivoRow.classList.remove('hidden');
+    dom.recExtraEfectivoVal.textContent = `Pagó con $${recibidoEfec.toFixed(2)} (Tarjeta queda en 0.00 PTS)`;
+
+    dom.recBalanceLabel.textContent = 'CAMBIO / VUELTO A ENTREGAR';
+    dom.recSaldoNuevo.textContent = `$${cambioEfec.toFixed(2)}`;
 
     dom.modalTransaccion.classList.remove('hidden');
     setTimeout(() => dom.btnCerrarTransaccion.focus(), 60);
@@ -469,27 +546,48 @@ function mostrarModalPagoRechazado(resultado) {
   const disponible = Number(u.puntos_actuales || 0);
   const faltante = Number(u.puntos_faltantes || 0);
 
-  dom.receiptHeaderBox.className = 'receipt-hero receipt-rejected';
-  dom.receiptIcon.className = 'ri-close-circle-fill';
-  dom.receiptBadge.textContent = 'TRANSACCIÓN RECHAZADA';
-  dom.receiptTitle.textContent = 'Saldo de Puntos Insuficiente';
-  dom.receiptSubtitle.textContent =
-    'La tarjeta RFID no cuenta con suficientes puntos para cubrir la compra.';
+  contextoPagoMixto = {
+    uid_tarjeta: u.uid_tarjeta,
+    nombre: u.nombre,
+    totalCompra: requerido,
+    puntosDisponibles: disponible,
+    faltante,
+  };
 
+  dom.receiptHeaderBox.className = 'receipt-hero receipt-rejected';
+  dom.receiptIcon.className = 'ri-coins-line';
+  dom.receiptBadge.textContent = 'SALDO PARCIAL EN TARJETA';
+  dom.receiptTitle.textContent = 'Faltan Puntos — ¿Completar con Dinero?';
+  dom.receiptSubtitle.textContent =
+    'Puedes usar los puntos disponibles de la tarjeta y cobrar la diferencia en efectivo.';
+
+  dom.recExtraEfectivoRow.classList.add('hidden');
+  dom.recBalanceLabel.textContent = 'PUNTOS A TOMAR DE LA TARJETA';
   dom.recCliente.textContent = u.nombre || 'Cliente';
   dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
   dom.recTotal.textContent = `$${requerido.toFixed(2)}`;
   dom.recSaldoAnt.textContent = `${disponible.toFixed(2)} PTS`;
-  dom.recMovLabel.innerHTML = '<i class="ri-error-warning-line"></i> Puntos Faltantes';
-  dom.recMovVal.textContent = `${faltante.toFixed(2)} PTS`;
+  dom.recMovLabel.innerHTML = '<i class="ri-error-warning-line"></i> Faltante por Pagar en Efectivo';
+  dom.recMovVal.textContent = `$${faltante.toFixed(2)}`;
   dom.recMovVal.className = 'r-val-highlight is-error';
-  dom.recSaldoNuevo.textContent = `${disponible.toFixed(2)} PTS`;
+  dom.recSaldoNuevo.textContent = `-${disponible.toFixed(2)} PTS (Quedará en 0.00 PTS)`;
+
+  // Configurar calculadora de efectivo recibido y cambio
+  dom.labelFaltanteExacto.textContent = `Faltan: $${faltante.toFixed(2)}`;
+  dom.inputEfectivoRecibido.value = '';
+  dom.cashComplementBox.classList.remove('hidden');
+  dom.btnCancelarCompraModal.classList.remove('hidden');
+  dom.btnConfirmarPagoMixto.classList.remove('hidden');
+  dom.btnCerrarTransaccion.classList.add('hidden');
+
+  actualizarCalculoCambioMixto();
 
   dom.modalTransaccion.classList.remove('hidden');
-  setTimeout(() => dom.btnCerrarTransaccion.focus(), 60);
+  setTimeout(() => dom.inputEfectivoRecibido.focus(), 80);
 }
 
 function cerrarModalTransaccion() {
+  contextoPagoMixto = null;
   dom.modalTransaccion.classList.add('hidden');
 }
 
@@ -497,12 +595,12 @@ function cerrarModalTransaccion() {
 // 5. GESTION DE ESTADO DEL POS
 // ============================================================================
 
-async function cambiarEstadoServidor(modo, total) {
+async function cambiarEstadoServidor(modo, total, cancelada = false) {
   try {
     const res = await fetch('/api/estado', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ modo, total }),
+      body: JSON.stringify({ modo, total, cancelada }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -511,6 +609,14 @@ async function cambiarEstadoServidor(modo, total) {
   } catch (err) {
     console.error('Error al cambiar estado del POS:', err);
   }
+}
+
+function cancelarCompraCompleta() {
+  carrito = [];
+  cerrarModalTransaccion();
+  cambiarEstadoServidor('IDLE', 0, true);
+  renderizarCatalogo();
+  renderizarCarrito();
 }
 
 function actualizarBannerEstado(estado) {
@@ -775,6 +881,51 @@ dom.btnCobroGeneral.addEventListener('click', async () => {
 
 dom.btnCancelarEspera.addEventListener('click', () => {
   cambiarEstadoServidor('IDLE', 0);
+});
+
+dom.btnCancelarCompra.addEventListener('click', cancelarCompraCompleta);
+dom.btnCancelarCompraModal.addEventListener('click', cancelarCompraCompleta);
+
+// Calculadora de efectivo recibido y cambio automático en modal de Pago Mixto
+dom.inputEfectivoRecibido.addEventListener('input', actualizarCalculoCambioMixto);
+
+dom.btnBillExacto.addEventListener('click', () => {
+  if (!contextoPagoMixto) return;
+  dom.inputEfectivoRecibido.value = Number(contextoPagoMixto.faltante).toFixed(2);
+  actualizarCalculoCambioMixto();
+});
+
+document.querySelectorAll('.bill-pill[data-bill]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const montoBillete = Number(btn.getAttribute('data-bill') || 0);
+    dom.inputEfectivoRecibido.value = montoBillete.toFixed(2);
+    actualizarCalculoCambioMixto();
+  });
+});
+
+dom.btnConfirmarPagoMixto.addEventListener('click', async () => {
+  if (!contextoPagoMixto) return;
+
+  const efectivoRecibido = Number(dom.inputEfectivoRecibido.value || 0);
+  if (efectivoRecibido < contextoPagoMixto.faltante) return;
+
+  try {
+    const res = await fetch('/api/pago-mixto', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid_tarjeta: contextoPagoMixto.uid_tarjeta,
+        total_compra: contextoPagoMixto.totalCompra,
+        efectivo_recibido: efectivoRecibido,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error || 'Error al registrar el pago mixto.');
+    }
+  } catch (err) {
+    console.error('Error en pago mixto:', err);
+  }
 });
 
 dom.btnVaciarCarrito.addEventListener('click', vaciarCarrito);

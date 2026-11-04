@@ -564,7 +564,7 @@ app.post('/api/usuarios', async (req, res) => {
 });
 
 app.post('/api/estado', (req, res) => {
-  const { modo, total } = req.body;
+  const { modo, total, cancelada } = req.body;
   const modosValidos = ['IDLE', 'ACUMULAR', 'PAGAR'];
 
   if (!modosValidos.includes(modo)) {
@@ -600,6 +600,8 @@ app.post('/api/estado', (req, res) => {
       'info',
       `Esperando tarjeta RFID para PAGAR CON PUNTOS (${montoTotal.toFixed(2)} pts requeridos)`
     );
+  } else if (cancelada) {
+    emitirBitacora('error', 'Compra cancelada en caja — Orden anulada y lector RFID en reposo.');
   } else {
     emitirBitacora('info', 'Operación cancelada. Lector RFID en modo reposo.');
   }
@@ -657,6 +659,90 @@ app.post('/api/cobro-general', (req, res) => {
   );
 
   res.json(respuestaCobroGeneral);
+});
+
+/**
+ * POST /api/pago-mixto
+ * Completa una compra cuando el saldo de puntos RFID no alcanza para el total,
+ * descontando los puntos disponibles y cubriendo el faltante en efectivo (con cálculo de cambio).
+ */
+app.post('/api/pago-mixto', async (req, res) => {
+  try {
+    const { uid_tarjeta, total_compra, efectivo_recibido } = req.body;
+
+    if (!uid_tarjeta) {
+      return res.status(400).json({ ok: false, error: 'UID de tarjeta requerido.' });
+    }
+
+    const uid = uid_tarjeta.toString().trim().toUpperCase();
+    const usuario = await buscarUsuarioPorUid(uid);
+
+    if (!usuario) {
+      return res.status(404).json({ ok: false, error: 'Tarjeta no encontrada.' });
+    }
+
+    const totalCompra = Number(Number(total_compra || 0).toFixed(2));
+    const puntosUsados = Number(Number(usuario.puntos_actuales || 0).toFixed(2));
+    const faltanteEfectivo = Number(Math.max(0, totalCompra - puntosUsados).toFixed(2));
+    const efectivoRecibido = Number(Number(efectivo_recibido || 0).toFixed(2));
+
+    if (efectivoRecibido < faltanteEfectivo) {
+      return res.status(400).json({
+        ok: false,
+        error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al faltante ($${faltanteEfectivo.toFixed(2)}).`,
+      });
+    }
+
+    const cambioEntregado = Number((efectivoRecibido - faltanteEfectivo).toFixed(2));
+
+    // Descontar todos los puntos disponibles de la tarjeta (queda en 0.00 PTS)
+    await actualizarPuntosUsuario(usuario, 0);
+
+    estadoPOS = {
+      modo: 'IDLE',
+      total: 0,
+      esperandoTarjeta: false,
+      ultimaActualizacion: new Date().toISOString(),
+    };
+
+    const respuestaPagoMixto = {
+      ok: true,
+      status: 'PAGO_MIXTO_APROBADO',
+      accion: 'PAGO_MIXTO',
+      hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+      usuario: {
+        nombre: usuario.nombre,
+        uid_tarjeta: usuario.uid_tarjeta,
+        saldo_anterior: puntosUsados,
+        puntos_descontados: puntosUsados,
+        puntos_actuales: 0,
+      },
+      compra: {
+        total: totalCompra,
+        faltante_efectivo: faltanteEfectivo,
+        efectivo_recibido: efectivoRecibido,
+        cambio_entregado: cambioEntregado,
+      },
+    };
+
+    const usuariosActualizados = await obtenerUsuarios();
+    io.emit('usuarios:actualizados', usuariosActualizados);
+    io.emit('pos:estado', estadoPOS);
+    io.emit('pos:transaccion_exitosa', respuestaPagoMixto);
+
+    emitirBitacora(
+      'exito',
+      `Pago mixto de ${usuario.nombre}: -${puntosUsados.toFixed(2)} pts + $${faltanteEfectivo.toFixed(2)} en efectivo (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)})`
+    );
+
+    res.json(respuestaPagoMixto);
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error al procesar el pago mixto.',
+      detalle: error.message,
+    });
+  }
 });
 
 /**

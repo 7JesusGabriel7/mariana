@@ -183,6 +183,14 @@
               <span>Cobro directo sin tarjeta RFID (Los puntos de esta compra se pierden)</span>
             </div>
           </button>
+
+          <button id="btn-cancelar-compra" class="btn-pos btn-pos-cancel" disabled>
+            <div class="btn-pos-icon"><i class="ri-close-circle-line"></i></div>
+            <div class="btn-pos-content">
+              <strong>CANCELAR COMPRA</strong>
+              <span>Anular toda la orden actual y regresar a reposo</span>
+            </div>
+          </button>
         </div>
       </section>
     </div>
@@ -277,15 +285,74 @@
           <strong id="rec-mov-val" class="r-val-highlight">+0.00 PTS</strong>
         </div>
 
+        <!-- Fila extra para mostrar Efectivo y Cambio cuando es Pago Mixto -->
+        <div id="rec-extra-efectivo-row" class="receipt-row hidden">
+          <span class="r-label"><i class="ri-hand-coin-line"></i> Efectivo Recibido / Cambio</span>
+          <strong id="rec-extra-efectivo-val" class="r-val-mono">$0.00</strong>
+        </div>
+
         <div class="receipt-divider"></div>
 
         <div class="receipt-total-balance">
-          <span>NUEVO SALDO EN TARJETA</span>
+          <span id="rec-balance-label">NUEVO SALDO EN TARJETA</span>
           <strong id="rec-saldo-nuevo">0.00 PTS</strong>
+        </div>
+
+        <!-- SECCIÓN DE PAGO COMPLEMENTARIO EN EFECTIVO (CUANDO FALTAN PUNTOS) -->
+        <div id="cash-complement-box" class="cash-complement-box hidden">
+          <div class="cash-complement-header">
+            <i class="ri-coins-line"></i>
+            <div>
+              <strong>Cubrir Faltante con Efectivo</strong>
+              <p>Se usarán los puntos disponibles de la tarjeta y el resto en dinero.</p>
+            </div>
+          </div>
+
+          <div class="cash-input-group">
+            <label for="input-efectivo-recibido">
+              <span>¿Con cuánto dinero paga el cliente? ($)</span>
+              <strong id="label-faltante-exacto" class="faltante-pill">Faltan: $0.00</strong>
+            </label>
+            <div class="cash-input-wrapper">
+              <span class="currency-prefix">$</span>
+              <input
+                type="number"
+                id="input-efectivo-recibido"
+                min="0"
+                step="0.50"
+                placeholder="Ej. 100.00"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="quick-bills-bar">
+              <button type="button" id="btn-bill-exacto" class="bill-pill">Exacto</button>
+              <button type="button" class="bill-pill" data-bill="20">$20</button>
+              <button type="button" class="bill-pill" data-bill="50">$50</button>
+              <button type="button" class="bill-pill" data-bill="100">$100</button>
+              <button type="button" class="bill-pill" data-bill="200">$200</button>
+              <button type="button" class="bill-pill" data-bill="500">$500</button>
+            </div>
+          </div>
+
+          <div id="cash-change-banner" class="cash-change-banner">
+            <span id="cash-change-label">CAMBIO A DEVOLVER AL CLIENTE</span>
+            <strong id="cash-change-amount">$0.00</strong>
+          </div>
         </div>
       </div>
 
       <div class="modal-footer receipt-footer">
+        <button type="button" id="btn-cancelar-compra-modal" class="btn-modal btn-modal-danger hidden">
+          <i class="ri-close-circle-line"></i>
+          <span>Cancelar Compra</span>
+        </button>
+
+        <button type="button" id="btn-confirmar-pago-mixto" class="btn-modal btn-modal-submit hidden">
+          <i class="ri-cash-line"></i>
+          <span>Cobrar Faltante y Finalizar</span>
+        </button>
+
         <button type="button" id="btn-cerrar-transaccion" class="btn-modal btn-modal-submit btn-full">
           <i class="ri-check-double-line"></i>
           <span>Aceptar y Continuar</span>
