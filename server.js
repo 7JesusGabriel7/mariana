@@ -43,7 +43,7 @@ app.get('/health', (req, res) => {
 // ============================================================================
 const PRODUCTOS_INICIALES = [
   { sku: 'FER-001', nombre: 'Martillo de Uña 16 oz', categoria: 'Herramienta Manual', precio: 180, icono: 'ri-hammer-line' },
-  { sku: 'FER-002', nombre: 'Clavos de Acero 2" (1 Kg)', categoria: 'Fijación', precio: 65, icono: 'ri-pushpin-line' },
+  { sku: 'FER-002', nombre: 'Clavos de Acero 2" (1 Kg)', categoria: 'Fijación', precio: 20, icono: 'ri-hammer-line' },
   { sku: 'FER-003', nombre: 'Pinzas de Electricista 8"', categoria: 'Electricidad', precio: 220, icono: 'ri-scissors-cut-line' },
   { sku: 'FER-004', nombre: 'Juego Destornilladores (6 pzas)', categoria: 'Herramienta Manual', precio: 260, icono: 'ri-tools-line' },
   { sku: 'FER-005', nombre: 'Cinta Métrica Uso Rudo 5m', categoria: 'Medición', precio: 115, icono: 'ri-ruler-2-line' },
@@ -59,12 +59,30 @@ const PRODUCTOS_INICIALES = [
   { sku: 'FER-015', nombre: 'Pintura Esmalte Anticorrosivo 1L', categoria: 'Pinturas', precio: 340, icono: 'ri-paint-brush-line' },
 ];
 
+// Tarjetas RFID registradas localmente exportadas como semilla inicial para Render
+const USUARIOS_INICIALES = [
+  {
+    _id: '6aea68427decb5c79a7bfdd7',
+    nombre: 'salomon',
+    uid_tarjeta: 'B3546A06',
+    puntos_actuales: 32.75,
+    updatedAt: '2026-11-03T23:03:38.518Z',
+  },
+  {
+    _id: '6aea64caf955056e01f989f4',
+    nombre: 'ignacio cruz',
+    uid_tarjeta: 'D89C909E',
+    puntos_actuales: 51.75,
+    updatedAt: '2026-11-03T23:02:53.758Z',
+  },
+];
+
 // Almacenamiento de respaldo en memoria por si Render aún no tiene MONGO_URI conectado
 let productosMemoria = PRODUCTOS_INICIALES.map((p, idx) => ({
   id: String(idx + 1),
   ...p,
 }));
-let usuariosMemoria = [];
+let usuariosMemoria = USUARIOS_INICIALES.map((u) => ({ ...u }));
 
 function mongoEstaConectado() {
   return mongoose.connection.readyState === 1;
@@ -250,6 +268,18 @@ async function conectarBaseDeDatos() {
     if (totalProductos === 0) {
       await Producto.insertMany(PRODUCTOS_INICIALES);
       console.log('[SEED] 15 productos iniciales insertados en MongoDB');
+    }
+
+    const totalUsuarios = await Usuario.countDocuments();
+    if (totalUsuarios === 0) {
+      await Usuario.insertMany(
+        USUARIOS_INICIALES.map(({ nombre, uid_tarjeta, puntos_actuales }) => ({
+          nombre,
+          uid_tarjeta,
+          puntos_actuales,
+        }))
+      );
+      console.log('[SEED] Tarjetas RFID iniciales insertadas en MongoDB');
     }
 
     const [usuarios, catalogo] = await Promise.all([
