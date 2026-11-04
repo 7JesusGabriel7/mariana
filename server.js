@@ -613,9 +613,14 @@ app.post('/api/estado', (req, res) => {
  * POST /api/cobro-general
  * Registra una venta directa a Cliente en General (sin tarjeta RFID).
  * Los puntos del 15% se pierden / no se acumulan a ninguna cuenta.
+ * Calcula automáticamente el cambio a devolver según el efectivo recibido.
  */
 app.post('/api/cobro-general', (req, res) => {
-  const montoTotal = Math.max(0, Number(req.body.total) || 0);
+  const montoTotal = Number(Math.max(0, Number(req.body.total) || 0).toFixed(2));
+  const efectivoRecibido =
+    req.body.efectivo_recibido !== undefined
+      ? Number(Number(req.body.efectivo_recibido).toFixed(2))
+      : montoTotal;
 
   if (montoTotal <= 0) {
     return res.status(400).json({
@@ -624,6 +629,14 @@ app.post('/api/cobro-general', (req, res) => {
     });
   }
 
+  if (efectivoRecibido < montoTotal) {
+    return res.status(400).json({
+      ok: false,
+      error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al total ($${montoTotal.toFixed(2)}).`,
+    });
+  }
+
+  const cambioEntregado = Number((efectivoRecibido - montoTotal).toFixed(2));
   const puntosPerdidos = Number((montoTotal * 0.15).toFixed(2));
 
   estadoPOS = {
@@ -647,6 +660,9 @@ app.post('/api/cobro-general', (req, res) => {
     },
     compra: {
       total: montoTotal,
+      faltante_efectivo: montoTotal,
+      efectivo_recibido: efectivoRecibido,
+      cambio_entregado: cambioEntregado,
     },
   };
 
@@ -655,10 +671,161 @@ app.post('/api/cobro-general', (req, res) => {
 
   emitirBitacora(
     'exito',
-    `Venta cerrada a Cliente en General por $${montoTotal.toFixed(2)} — Sin tarjeta RFID (${puntosPerdidos} pts perdidos)`
+    `Venta a Cliente en General por $${montoTotal.toFixed(2)} (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)} | ${puntosPerdidos} pts perdidos)`
   );
 
   res.json(respuestaCobroGeneral);
+});
+
+/**
+ * POST /api/finalizar-compra
+ * Confirma y ejecuta cualquier operación con tarjeta RFID (ACUMULAR, PAGO_MIXTO o PAGAR_PUNTOS_TOTAL)
+ * después de verificar el efectivo recibido y calcular el cambio en la ventana de caja.
+ */
+app.post('/api/finalizar-compra', async (req, res) => {
+  try {
+    const { tipo_checkout, uid_tarjeta, total_compra, efectivo_recibido } = req.body;
+
+    if (!uid_tarjeta) {
+      return res.status(400).json({ ok: false, error: 'UID de tarjeta requerido.' });
+    }
+
+    const uid = uid_tarjeta.toString().trim().toUpperCase();
+    const usuario = await buscarUsuarioPorUid(uid);
+
+    if (!usuario) {
+      return res.status(404).json({ ok: false, error: 'Tarjeta no encontrada.' });
+    }
+
+    const totalCompra = Number(Number(total_compra || 0).toFixed(2));
+    const saldoAnterior = Number(Number(usuario.puntos_actuales || 0).toFixed(2));
+    const efectivoRecibido = Number(Number(efectivo_recibido || 0).toFixed(2));
+
+    // CASO A: ACUMULAR PUNTOS (El cliente paga el total en efectivo y gana 15% en puntos)
+    if (tipo_checkout === 'ACUMULAR') {
+      if (efectivoRecibido < totalCompra) {
+        return res.status(400).json({
+          ok: false,
+          error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al total ($${totalCompra.toFixed(2)}).`,
+        });
+      }
+
+      const cambioEntregado = Number((efectivoRecibido - totalCompra).toFixed(2));
+      const puntosGanados = Number((totalCompra * 0.15).toFixed(2));
+      const nuevoSaldo = Number((saldoAnterior + puntosGanados).toFixed(2));
+
+      await actualizarPuntosUsuario(usuario, nuevoSaldo);
+
+      estadoPOS = {
+        modo: 'IDLE',
+        total: 0,
+        esperandoTarjeta: false,
+        ultimaActualizacion: new Date().toISOString(),
+      };
+
+      const respuestaAcumular = {
+        ok: true,
+        status: 'PUNTOS_ACUMULADOS',
+        accion: 'ACUMULAR',
+        hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+        usuario: {
+          nombre: usuario.nombre,
+          uid_tarjeta: usuario.uid_tarjeta,
+          saldo_anterior: saldoAnterior,
+          puntos_ganados: puntosGanados,
+          puntos_actuales: nuevoSaldo,
+        },
+        compra: {
+          total: totalCompra,
+          faltante_efectivo: totalCompra,
+          efectivo_recibido: efectivoRecibido,
+          cambio_entregado: cambioEntregado,
+          porcentaje_lealtad: '15%',
+        },
+      };
+
+      const usuariosActualizados = await obtenerUsuarios();
+      io.emit('usuarios:actualizados', usuariosActualizados);
+      io.emit('pos:estado', estadoPOS);
+      io.emit('pos:transaccion_exitosa', respuestaAcumular);
+
+      emitirBitacora(
+        'exito',
+        `${usuario.nombre} acumuló +${puntosGanados.toFixed(2)} pts | Compra: $${totalCompra.toFixed(2)} (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)} | Saldo: ${nuevoSaldo.toFixed(2)} pts)`
+      );
+
+      return res.json(respuestaAcumular);
+    }
+
+    // CASO B: PAGAR CON PUNTOS (Cubierto 100% con puntos o Pago Mixto Puntos + Efectivo)
+    const puntosUsados = Number(Math.min(saldoAnterior, totalCompra).toFixed(2));
+    const faltanteEfectivo = Number(Math.max(0, totalCompra - puntosUsados).toFixed(2));
+
+    if (efectivoRecibido < faltanteEfectivo) {
+      return res.status(400).json({
+        ok: false,
+        error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al faltante ($${faltanteEfectivo.toFixed(2)}).`,
+      });
+    }
+
+    const cambioEntregado = Number((efectivoRecibido - faltanteEfectivo).toFixed(2));
+    const nuevoSaldo = Number(Math.max(0, saldoAnterior - puntosUsados).toFixed(2));
+
+    await actualizarPuntosUsuario(usuario, nuevoSaldo);
+
+    estadoPOS = {
+      modo: 'IDLE',
+      total: 0,
+      esperandoTarjeta: false,
+      ultimaActualizacion: new Date().toISOString(),
+    };
+
+    const esMixto = faltanteEfectivo > 0;
+    const respuestaPago = {
+      ok: true,
+      status: esMixto ? 'PAGO_MIXTO_APROBADO' : 'PAGO_APROBADO',
+      accion: esMixto ? 'PAGO_MIXTO' : 'PAGAR',
+      hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+      usuario: {
+        nombre: usuario.nombre,
+        uid_tarjeta: usuario.uid_tarjeta,
+        saldo_anterior: saldoAnterior,
+        puntos_descontados: puntosUsados,
+        puntos_actuales: nuevoSaldo,
+      },
+      compra: {
+        total: totalCompra,
+        faltante_efectivo: faltanteEfectivo,
+        efectivo_recibido: efectivoRecibido,
+        cambio_entregado: cambioEntregado,
+      },
+    };
+
+    const usuariosActualizados = await obtenerUsuarios();
+    io.emit('usuarios:actualizados', usuariosActualizados);
+    io.emit('pos:estado', estadoPOS);
+    io.emit('pos:transaccion_exitosa', respuestaPago);
+
+    if (esMixto) {
+      emitirBitacora(
+        'exito',
+        `Pago mixto de ${usuario.nombre}: -${puntosUsados.toFixed(2)} pts + $${faltanteEfectivo.toFixed(2)} en efectivo (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)})`
+      );
+    } else {
+      emitirBitacora(
+        'exito',
+        `${usuario.nombre} pagó -${puntosUsados.toFixed(2)} pts con tarjeta RFID (Saldo restante: ${nuevoSaldo.toFixed(2)} pts)`
+      );
+    }
+
+    return res.json(respuestaPago);
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error al finalizar la compra.',
+      detalle: error.message,
+    });
+  }
 });
 
 /**
@@ -812,128 +979,81 @@ app.get('/api/rfid', async (req, res) => {
 
     const totalCompra = estadoPOS.total;
 
-    // CASO 2: MODO [ACUMULAR PUNTOS] -> Suma el 15% del total de la compra
+    // CASO 2: MODO [ACUMULAR PUNTOS] -> Abre ventana de cobro en efectivo + abono del 15% (con opción de cancelar y cálculo de cambio)
     if (estadoPOS.modo === 'ACUMULAR') {
       const puntosGanados = Number((totalCompra * 0.15).toFixed(2));
-      const saldoAnterior = Number(usuario.puntos_actuales || 0);
-      const nuevoSaldo = Number((saldoAnterior + puntosGanados).toFixed(2));
-      await actualizarPuntosUsuario(usuario, nuevoSaldo);
+      const saldoActual = Number(usuario.puntos_actuales || 0);
 
       estadoPOS = {
         modo: 'IDLE',
-        total: 0,
+        total: totalCompra,
         esperandoTarjeta: false,
         ultimaActualizacion: new Date().toISOString(),
       };
 
-      const respuestaAcumular = {
+      const preCheckoutAcumular = {
         ok: true,
-        status: 'PUNTOS_ACUMULADOS',
-        accion: 'ACUMULAR',
-        hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
+        status: 'PRE_CHECKOUT_ACUMULAR',
+        tipoCheckout: 'ACUMULAR',
         usuario: {
           nombre: usuario.nombre,
           uid_tarjeta: usuario.uid_tarjeta,
-          saldo_anterior: saldoAnterior,
+          puntos_actuales: saldoActual,
           puntos_ganados: puntosGanados,
-          puntos_actuales: nuevoSaldo,
-        },
-        compra: {
-          total: totalCompra,
-          porcentaje_lealtad: '15%',
+          puntos_requeridos: totalCompra,
+          puntos_faltantes: totalCompra,
         },
       };
 
-      const usuariosActualizados = await obtenerUsuarios();
-      io.emit('usuarios:actualizados', usuariosActualizados);
       io.emit('pos:estado', estadoPOS);
-      io.emit('pos:transaccion_exitosa', respuestaAcumular);
+      io.emit('pos:pre_checkout', preCheckoutAcumular);
 
       emitirBitacora(
-        'exito',
-        `${usuario.nombre} acumuló +${puntosGanados} pts (Compra: $${totalCompra.toFixed(2)} | Saldo: ${nuevoSaldo} pts)`
+        'info',
+        `Tarjeta leída para ACUMULAR: ${usuario.nombre} (${usuario.uid_tarjeta}) — Esperando confirmación de cobro ($${totalCompra.toFixed(2)}) en caja`
       );
 
-      return res.json(respuestaAcumular);
+      return res.json(preCheckoutAcumular);
     }
 
-    // CASO 3: MODO [PAGAR CON PUNTOS] -> Verifica saldo >= totalCompra
+    // CASO 3: MODO [PAGAR CON PUNTOS] -> Abre ventana de confirmación / cálculo de faltante y cambio (con opción de cancelar)
     if (estadoPOS.modo === 'PAGAR') {
       const saldoDisponible = Number(usuario.puntos_actuales || 0);
-      if (saldoDisponible >= totalCompra) {
-        const saldoAnterior = saldoDisponible;
-        const puntosDescontados = Number(totalCompra.toFixed(2));
-        const nuevoSaldo = Number((saldoAnterior - puntosDescontados).toFixed(2));
-        await actualizarPuntosUsuario(usuario, nuevoSaldo);
+      const puntosAUsar = Number(Math.min(saldoDisponible, totalCompra).toFixed(2));
+      const faltante = Number(Math.max(0, totalCompra - puntosAUsar).toFixed(2));
 
-        estadoPOS = {
-          modo: 'IDLE',
-          total: 0,
-          esperandoTarjeta: false,
-          ultimaActualizacion: new Date().toISOString(),
-        };
+      estadoPOS = {
+        modo: 'IDLE',
+        total: totalCompra,
+        esperandoTarjeta: false,
+        ultimaActualizacion: new Date().toISOString(),
+      };
 
-        const respuestaPagoExitoso = {
-          ok: true,
-          status: 'PAGO_APROBADO',
-          accion: 'PAGAR',
-          hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
-          usuario: {
-            nombre: usuario.nombre,
-            uid_tarjeta: usuario.uid_tarjeta,
-            saldo_anterior: saldoAnterior,
-            puntos_descontados: puntosDescontados,
-            puntos_actuales: nuevoSaldo,
-          },
-          compra: {
-            total: totalCompra,
-          },
-        };
+      const preCheckoutPagar = {
+        ok: true,
+        status: faltante > 0 ? 'SALDO_PARCIAL' : 'SALDO_SUFICIENTE',
+        tipoCheckout: faltante > 0 ? 'PAGO_MIXTO' : 'PAGAR_PUNTOS_TOTAL',
+        usuario: {
+          nombre: usuario.nombre,
+          uid_tarjeta: usuario.uid_tarjeta,
+          puntos_actuales: saldoDisponible,
+          puntos_a_usar: puntosAUsar,
+          puntos_requeridos: totalCompra,
+          puntos_faltantes: faltante,
+        },
+      };
 
-        const usuariosActualizados = await obtenerUsuarios();
-        io.emit('usuarios:actualizados', usuariosActualizados);
-        io.emit('pos:estado', estadoPOS);
-        io.emit('pos:transaccion_exitosa', respuestaPagoExitoso);
+      io.emit('pos:estado', estadoPOS);
+      io.emit('pos:pre_checkout', preCheckoutPagar);
 
-        emitirBitacora(
-          'exito',
-          `${usuario.nombre} pagó ${puntosDescontados} pts con tarjeta RFID (Saldo restante: ${nuevoSaldo} pts)`
-        );
+      emitirBitacora(
+        'info',
+        faltante > 0
+          ? `Tarjeta leída para PAGO MIXTO: ${usuario.nombre} usa ${puntosAUsar.toFixed(2)} pts + faltan $${faltante.toFixed(2)} en efectivo`
+          : `Tarjeta leída para PAGO CON PUNTOS: ${usuario.nombre} cubre $${totalCompra.toFixed(2)} con sus puntos (${saldoDisponible.toFixed(2)} pts disponibles)`
+      );
 
-        return res.json(respuestaPagoExitoso);
-      } else {
-        const faltante = Number((totalCompra - saldoDisponible).toFixed(2));
-
-        estadoPOS = {
-          modo: 'IDLE',
-          total: totalCompra,
-          esperandoTarjeta: false,
-          ultimaActualizacion: new Date().toISOString(),
-        };
-
-        const respuestaSaldoInsuficiente = {
-          ok: false,
-          status: 'SALDO_INSUFICIENTE',
-          accion: 'PAGAR',
-          usuario: {
-            nombre: usuario.nombre,
-            uid_tarjeta: usuario.uid_tarjeta,
-            puntos_actuales: saldoDisponible,
-            puntos_requeridos: totalCompra,
-            puntos_faltantes: faltante,
-          },
-        };
-
-        io.emit('pos:estado', estadoPOS);
-        io.emit('pos:transaccion_rechazada', respuestaSaldoInsuficiente);
-
-        emitirBitacora(
-          'error',
-          `Pago rechazado a ${usuario.nombre}: Saldo insuficiente (Tiene ${saldoDisponible} pts, requiere ${totalCompra} pts)`
-        );
-
-        return res.status(400).json(respuestaSaldoInsuficiente);
-      }
+      return res.json(preCheckoutPagar);
     }
   } catch (error) {
     console.error('Error en /api/rfid:', error);
