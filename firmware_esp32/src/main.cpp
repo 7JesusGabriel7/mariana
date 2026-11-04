@@ -190,7 +190,11 @@ String generarHTMLPortal() {
   html += ".btn-save{width:100%;margin-top:18px;padding:12px;border:none;border-radius:8px;background:#f97316;color:#09090b;font-weight:700;font-size:14px;cursor:pointer;}";
   html += "</style></head><body><div class='card'>";
   html += "<h1>FERRETERIA POS - ESP32</h1>";
-  html += "<p>Portal de configuracion WiFi y Servidor IoT</p>";
+  html += "<p>Selecciona una red WiFi nueva para conectar el lector IoT</p>";
+  if (wifiSsid.length() > 0) {
+    html += "<div style='padding:8px 12px;border-radius:8px;background:rgba(245,158,11,0.15);border:1px solid #f59e0b;color:#fcd34d;font-size:12px;margin-bottom:12px;'>";
+    html += "La red guardada <b>" + wifiSsid + "</b> no se encontro o no pudo conectar. Elige una red disponible abajo.</div>";
+  }
   html += "<div class='status'>Estado Lector RC522 (SPI): <strong>" + verChip + "</strong> — ";
   html += chipOk ? "DETECTADO CORRECTAMENTE" : "NO DETECTADO (Revisa cables 21,18,19,22,23 y 3.3V)";
   html += "</div>";
@@ -228,6 +232,17 @@ void iniciarPortalCautivo() {
   portalServer.on("/", HTTP_GET, []() {
     portalServer.send(200, "text/html", generarHTMLPortal());
   });
+
+  // Rutas de deteccion automatica de Portal Cautivo para Android, iOS y Windows
+  auto redirigirAlPortal = []() {
+    portalServer.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/", true);
+    portalServer.send(302, "text/plain", "");
+  };
+  portalServer.on("/generate_204", HTTP_GET, redirigirAlPortal);
+  portalServer.on("/gen_204", HTTP_GET, redirigirAlPortal);
+  portalServer.on("/hotspot-detect.html", HTTP_GET, redirigirAlPortal);
+  portalServer.on("/connecttest.txt", HTTP_GET, redirigirAlPortal);
+  portalServer.on("/redirect", HTTP_GET, redirigirAlPortal);
 
   portalServer.on("/guardar", HTTP_POST, []() {
     String nuevoSsid   = portalServer.arg("ssid");
@@ -281,15 +296,32 @@ bool conectarWiFiGuardado() {
     return false;
   }
 
-  Serial.printf("\n[WIFI] Conectando a: '%s'\n", wifiSsid.c_str());
-
   WiFi.disconnect(true);
-  delay(150);
+  delay(100);
   WiFi.mode(WIFI_STA);
+
+  Serial.printf("\n[WIFI] Buscando si la red guardada '%s' esta al alcance...\n", wifiSsid.c_str());
+  int numRedes = WiFi.scanNetworks();
+  bool redEncontrada = false;
+
+  for (int i = 0; i < numRedes; i++) {
+    if (WiFi.SSID(i) == wifiSsid) {
+      redEncontrada = true;
+      break;
+    }
+  }
+
+  if (!redEncontrada) {
+    Serial.printf("[WIFI] La red '%s' NO se encuentra cerca. Abriendo Portal Cautivo para conectar a una red nueva...\n",
+                  wifiSsid.c_str());
+    return false;
+  }
+
+  Serial.printf("[WIFI] Red '%s' detectada. Conectando...\n", wifiSsid.c_str());
   WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
 
   int intentos = 0;
-  while (WiFi.status() != WL_CONNECTED && intentos < 30) {
+  while (WiFi.status() != WL_CONNECTED && intentos < 20) {
     delay(500);
     Serial.print(".");
     intentos++;
@@ -307,7 +339,7 @@ bool conectarWiFiGuardado() {
     return true;
   }
 
-  Serial.println("[WIFI] No se pudo conectar a la red guardada.");
+  Serial.println("[WIFI] No se pudo autenticar en la red guardada. Abriendo Portal Cautivo...");
   return false;
 }
 
