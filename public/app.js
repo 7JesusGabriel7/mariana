@@ -887,6 +887,20 @@ socket.on('pos:transaccion_rechazada', (resultado) => {
   mostrarModalPagoRechazado(resultado);
 });
 
+socket.on('rfid:lectura', (consulta) => {
+  const u = consulta.usuario || {};
+  dom.readerBanner.className = 'rfid-state-box state-waiting-accumulate';
+  dom.readerIcon.className = 'ri-bank-card-line';
+  dom.readerTitle.textContent = `TARJETA DETECTADA: ${(u.nombre || 'CLIENTE').toUpperCase()} (${u.uid_tarjeta || '—'})`;
+  dom.readerSubtitle.textContent = `Saldo disponible: ${Number(u.puntos_actuales || 0).toFixed(2)} PTS — Selecciona productos y haz clic en Acumular o Pagar.`;
+
+  setTimeout(() => {
+    if (!estadoPOS.esperandoTarjeta) {
+      actualizarBannerEstado(estadoPOS);
+    }
+  }, 6000);
+});
+
 socket.on('rfid:desconocido', (payload) => {
   abrirModalRegistro({
     uid: payload.uid,

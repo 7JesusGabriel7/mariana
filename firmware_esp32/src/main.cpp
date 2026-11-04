@@ -44,7 +44,7 @@ int pinMosiActual = PIN_RC522_MOSI;
 MFRC522 rfid(PIN_RC522_SDA_SS, PIN_RC522_RST);
 
 unsigned long ultimoHeartbeatMs = 0;
-const unsigned long INTERVALO_HEARTBEAT_MS = 6000;
+const unsigned long INTERVALO_HEARTBEAT_MS = 12000;
 
 // ============================================================================
 // 3. FUNCIONES DE INICIALIZACION Y AUTO-DETECCION DEL RC522
@@ -402,6 +402,17 @@ void setup() {
   serverUrl = preferences.getString("server", DEFAULT_SERVER_URL);
   preferences.end();
 
+  serverUrl.trim();
+  while (serverUrl.endsWith("/")) {
+    serverUrl.remove(serverUrl.length() - 1);
+  }
+  if (serverUrl.startsWith("http://") && serverUrl.indexOf("onrender.com") >= 0) {
+    serverUrl.replace("http://", "https://");
+  } else if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+    serverUrl = (serverUrl.indexOf("onrender.com") >= 0 ? "https://" : "http://") + serverUrl;
+  }
+  Serial.println("[CONFIG] Servidor destino: " + serverUrl);
+
   inicializarRC522();
 
   if (!conectarWiFiGuardado()) {
@@ -437,22 +448,25 @@ void loop() {
     inicializarRC522();
   }
 
+  // Prioridad 1: Leer tarjeta RFID inmediatamente sin esperar al heartbeat
+  if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
+    String uidDetectado = obtenerUIDHex();
+    Serial.println("\n[RC522] Tarjeta detectada -> UID: " + uidDetectado);
+
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+
+    enviarLecturaRFID(uidDetectado);
+    ultimoHeartbeatMs = millis(); // El envio RFID ya cuenta como latido
+    delay(400);
+    return;
+  }
+
+  // Prioridad 2: Enviar latido periodico cada 12 segundos
   if (millis() - ultimoHeartbeatMs >= INTERVALO_HEARTBEAT_MS) {
     ultimoHeartbeatMs = millis();
     enviarHeartbeat();
   }
 
-  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
-    delay(20);
-    return;
-  }
-
-  String uidDetectado = obtenerUIDHex();
-  Serial.println("\n[RC522] Tarjeta detectada -> UID: " + uidDetectado);
-
-  enviarLecturaRFID(uidDetectado);
-
-  rfid.PICC_HaltA();
-  rfid.PCD_StopCrypto1();
-  delay(600);
+  delay(15);
 }

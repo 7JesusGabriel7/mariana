@@ -21,6 +21,9 @@ const PORT = process.env.PORT || 3000;
 const MONGO_URI =
   process.env.MONGO_URI || 'mongodb://localhost:27017/ferreteria_iot';
 
+// Desactivar el buffering de Mongoose para que nunca bloquee peticiones si MongoDB no está conectado en Render
+mongoose.set('bufferCommands', false);
+
 // Middlewares y soporte para proxy inverso (Render / Cloud)
 app.set('trust proxy', 1);
 app.use(cors());
@@ -28,11 +31,15 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/health', (req, res) => {
-  res.status(200).json({ ok: true, status: 'UP' });
+  res.status(200).json({
+    ok: true,
+    status: 'UP',
+    mongoConectado: mongoose.connection.readyState === 1,
+  });
 });
 
 // ============================================================================
-// 1. CATALOGO BASE DE 15 PRODUCTOS DE FERRETERIA (SEMILLA INICIAL EN MONGODB)
+// 1. CATALOGO BASE Y CAPA DE PERSISTENCIA HIBRIDA (MONGODB + MEMORIA EN NUBE)
 // ============================================================================
 const PRODUCTOS_INICIALES = [
   { sku: 'FER-001', nombre: 'Martillo de Uña 16 oz', categoria: 'Herramienta Manual', precio: 180, icono: 'ri-hammer-line' },
@@ -52,9 +59,20 @@ const PRODUCTOS_INICIALES = [
   { sku: 'FER-015', nombre: 'Pintura Esmalte Anticorrosivo 1L', categoria: 'Pinturas', precio: 340, icono: 'ri-paint-brush-line' },
 ];
 
+// Almacenamiento de respaldo en memoria por si Render aún no tiene MONGO_URI conectado
+let productosMemoria = PRODUCTOS_INICIALES.map((p, idx) => ({
+  id: String(idx + 1),
+  ...p,
+}));
+let usuariosMemoria = [];
+
+function mongoEstaConectado() {
+  return mongoose.connection.readyState === 1;
+}
+
 async function obtenerCatalogo() {
-  if (mongoose.connection.readyState !== 1) {
-    return PRODUCTOS_INICIALES.map((p, idx) => ({ id: String(idx + 1), ...p }));
+  if (!mongoEstaConectado()) {
+    return [...productosMemoria].sort((a, b) => a.sku.localeCompare(b.sku));
   }
   const docs = await Producto.find().sort({ sku: 1 });
   return docs.map((d) => ({
@@ -65,6 +83,50 @@ async function obtenerCatalogo() {
     precio: d.precio,
     icono: d.icono,
   }));
+}
+
+async function obtenerUsuarios() {
+  if (!mongoEstaConectado()) {
+    return [...usuariosMemoria];
+  }
+  return await Usuario.find().sort({ updatedAt: -1 });
+}
+
+async function buscarUsuarioPorUid(uid) {
+  if (!mongoEstaConectado()) {
+    return usuariosMemoria.find((u) => u.uid_tarjeta === uid) || null;
+  }
+  return await Usuario.findOne({ uid_tarjeta: uid });
+}
+
+async function crearNuevoUsuario({ nombre, uid_tarjeta, puntos_actuales }) {
+  if (!mongoEstaConectado()) {
+    const nuevo = {
+      _id: `mem-${Date.now()}`,
+      nombre,
+      uid_tarjeta,
+      puntos_actuales,
+      updatedAt: new Date().toISOString(),
+    };
+    usuariosMemoria.unshift(nuevo);
+    return nuevo;
+  }
+  return await Usuario.create({ nombre, uid_tarjeta, puntos_actuales });
+}
+
+async function actualizarPuntosUsuario(usuario, nuevosPuntos) {
+  usuario.puntos_actuales = nuevosPuntos;
+  if (mongoEstaConectado() && typeof usuario.save === 'function') {
+    await usuario.save();
+  } else {
+    const idx = usuariosMemoria.findIndex(
+      (u) => u.uid_tarjeta === usuario.uid_tarjeta
+    );
+    if (idx !== -1) {
+      usuariosMemoria[idx].puntos_actuales = nuevosPuntos;
+      usuariosMemoria[idx].updatedAt = new Date().toISOString();
+    }
+  }
 }
 
 // ============================================================================
@@ -85,7 +147,7 @@ let estadoESP32 = {
   ultimoLatido: 0,
 };
 
-const TIMEOUT_ESP32_MS = 18000;
+const TIMEOUT_ESP32_MS = 35000;
 const historialBitacora = [];
 const MAX_HISTORIAL = 50;
 
@@ -115,9 +177,15 @@ function registrarLatidoESP32(req) {
     req.headers['x-forwarded-for'] ||
     req.socket.remoteAddress ||
     'Desconocida';
-  const ipLimpia = ipDetectada.toString().split(',')[0].trim().replace('::ffff:', '');
+  const ipLimpia = ipDetectada
+    .toString()
+    .split(',')[0]
+    .trim()
+    .replace('::ffff:', '');
   const rssi = req.query.rssi ? Number(req.query.rssi) : estadoESP32.rssi;
-  const rc522Ver = req.query.rc522 ? req.query.rc522.toString() : estadoESP32.rc522;
+  const rc522Ver = req.query.rc522
+    ? req.query.rc522.toString()
+    : estadoESP32.rc522;
 
   const estabaDesconectado = !estadoESP32.conectado;
   const cambioEstadoRC522 = rc522Ver && rc522Ver !== estadoESP32.rc522;
@@ -166,14 +234,16 @@ setInterval(() => {
       `Conexión perdida con el módulo ESP32 (Última IP: ${estadoESP32.ip || 'N/A'})`
     );
   }
-}, 4000);
+}, 5000);
 
 // ============================================================================
 // 3. CONEXION A MONGODB Y SEMILLA DE CATALOGO
 // ============================================================================
 async function conectarBaseDeDatos() {
   try {
-    await mongoose.connect(MONGO_URI);
+    await mongoose.connect(MONGO_URI, {
+      serverSelectionTimeoutMS: 5000,
+    });
     console.log(`[OK] Conectado exitosamente a MongoDB en: ${MONGO_URI}`);
 
     const totalProductos = await Producto.countDocuments();
@@ -183,16 +253,18 @@ async function conectarBaseDeDatos() {
     }
 
     const [usuarios, catalogo] = await Promise.all([
-      Usuario.find().sort({ updatedAt: -1 }),
+      obtenerUsuarios(),
       obtenerCatalogo(),
     ]);
 
     io.emit('usuarios:actualizados', usuarios);
     io.emit('catalogo:actualizado', catalogo);
   } catch (error) {
-    console.error('[ERROR] Fallo al conectar a MongoDB:', error.message);
-    console.log('[RETRY] Reintentando conexión en 4 segundos...');
-    setTimeout(conectarBaseDeDatos, 4000);
+    console.warn(
+      '[AVISO] MongoDB no disponible aún (operando con base de datos en memoria activa):',
+      error.message
+    );
+    setTimeout(conectarBaseDeDatos, 10000);
   }
 }
 
@@ -227,7 +299,7 @@ app.get('/api/catalogo', async (req, res) => {
  * Genera automáticamente el siguiente código SKU secuencial fijo (ej. FER-016)
  */
 async function generarSiguienteSkuFijo() {
-  const productos = await Producto.find({}, { sku: 1 });
+  const productos = await obtenerCatalogo();
   let maxNum = 0;
   productos.forEach((p) => {
     const match = (p.sku || '').match(/FER-(\d+)/i);
@@ -264,14 +336,21 @@ app.post('/api/productos', async (req, res) => {
     }
 
     const skuFijo = await generarSiguienteSkuFijo();
-
-    const nuevo = await Producto.create({
+    const datosProducto = {
       sku: skuFijo,
       nombre: nombre.toString().trim(),
       categoria: (categoria || 'Herramienta Manual').toString().trim(),
       precio: precioNum,
       icono: (icono || 'ri-tools-line').toString().trim(),
-    });
+    };
+
+    let nuevo;
+    if (mongoEstaConectado()) {
+      nuevo = await Producto.create(datosProducto);
+    } else {
+      nuevo = { id: `mem-${Date.now()}`, ...datosProducto };
+      productosMemoria.push(nuevo);
+    }
 
     const catalogo = await obtenerCatalogo();
     io.emit('catalogo:actualizado', catalogo);
@@ -293,7 +372,7 @@ app.post('/api/productos', async (req, res) => {
 
 /**
  * PUT /api/productos/:id
- * Edita un producto existente en MongoDB (El código SKU es fijo y no se modifica)
+ * Edita un producto existente (El código SKU es fijo y no se modifica)
  */
 app.put('/api/productos/:id', async (req, res) => {
   try {
@@ -316,17 +395,31 @@ app.put('/api/productos/:id', async (req, res) => {
       });
     }
 
-    // Actualizamos únicamente nombre, categoría, precio e icono; el SKU permanece fijo
-    const actualizado = await Producto.findByIdAndUpdate(
-      id,
-      {
-        nombre: nombre.toString().trim(),
-        categoria: (categoria || 'Herramienta Manual').toString().trim(),
-        precio: precioNum,
-        icono: (icono || 'ri-tools-line').toString().trim(),
-      },
-      { new: true, runValidators: true }
-    );
+    let actualizado = null;
+    if (mongoEstaConectado()) {
+      actualizado = await Producto.findByIdAndUpdate(
+        id,
+        {
+          nombre: nombre.toString().trim(),
+          categoria: (categoria || 'Herramienta Manual').toString().trim(),
+          precio: precioNum,
+          icono: (icono || 'ri-tools-line').toString().trim(),
+        },
+        { new: true, runValidators: true }
+      );
+    } else {
+      const idx = productosMemoria.findIndex((p) => String(p.id) === String(id));
+      if (idx !== -1) {
+        productosMemoria[idx] = {
+          ...productosMemoria[idx],
+          nombre: nombre.toString().trim(),
+          categoria: (categoria || 'Herramienta Manual').toString().trim(),
+          precio: precioNum,
+          icono: (icono || 'ri-tools-line').toString().trim(),
+        };
+        actualizado = productosMemoria[idx];
+      }
+    }
 
     if (!actualizado) {
       return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
@@ -356,7 +449,18 @@ app.put('/api/productos/:id', async (req, res) => {
  */
 app.delete('/api/productos/:id', async (req, res) => {
   try {
-    const eliminado = await Producto.findByIdAndDelete(req.params.id);
+    let eliminado = null;
+    if (mongoEstaConectado()) {
+      eliminado = await Producto.findByIdAndDelete(req.params.id);
+    } else {
+      const idx = productosMemoria.findIndex(
+        (p) => String(p.id) === String(req.params.id)
+      );
+      if (idx !== -1) {
+        eliminado = productosMemoria.splice(idx, 1)[0];
+      }
+    }
+
     if (!eliminado) {
       return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
     }
@@ -377,7 +481,7 @@ app.delete('/api/productos/:id', async (req, res) => {
 
 app.get('/api/usuarios', async (req, res) => {
   try {
-    const usuarios = await Usuario.find().sort({ updatedAt: -1 });
+    const usuarios = await obtenerUsuarios();
     res.json({ ok: true, usuarios });
   } catch (error) {
     res.status(500).json({ ok: false, error: 'Error al consultar usuarios' });
@@ -396,7 +500,7 @@ app.post('/api/usuarios', async (req, res) => {
     }
 
     const uidNormalizado = uid_tarjeta.toString().trim().toUpperCase();
-    const existente = await Usuario.findOne({ uid_tarjeta: uidNormalizado });
+    const existente = await buscarUsuarioPorUid(uidNormalizado);
 
     if (existente) {
       return res.status(409).json({
@@ -405,13 +509,13 @@ app.post('/api/usuarios', async (req, res) => {
       });
     }
 
-    const nuevoUsuario = await Usuario.create({
+    const nuevoUsuario = await crearNuevoUsuario({
       nombre: nombre.trim(),
       uid_tarjeta: uidNormalizado,
       puntos_actuales: Math.max(0, Number(puntos_actuales) || 0),
     });
 
-    const usuarios = await Usuario.find().sort({ updatedAt: -1 });
+    const usuarios = await obtenerUsuarios();
     io.emit('usuarios:actualizados', usuarios);
 
     emitirBitacora(
@@ -543,9 +647,9 @@ app.get('/api/rfid', async (req, res) => {
     }
 
     const uid = rawUid.toString().trim().toUpperCase();
-    const usuario = await Usuario.findOne({ uid_tarjeta: uid });
+    const usuario = await buscarUsuarioPorUid(uid);
 
-    // REGLA DE SEGURIDAD RFID: Si el UID no existe en MongoDB, rechazar y alertar
+    // REGLA DE SEGURIDAD RFID: Si el UID no existe, rechazar y abrir modal de registro en la web
     if (!usuario) {
       const respuestaNoAutorizada = {
         ok: false,
@@ -595,9 +699,9 @@ app.get('/api/rfid', async (req, res) => {
     // CASO 2: MODO [ACUMULAR PUNTOS] -> Suma el 15% del total de la compra
     if (estadoPOS.modo === 'ACUMULAR') {
       const puntosGanados = Number((totalCompra * 0.15).toFixed(2));
-      const saldoAnterior = usuario.puntos_actuales;
-      usuario.puntos_actuales = Number((saldoAnterior + puntosGanados).toFixed(2));
-      await usuario.save();
+      const saldoAnterior = Number(usuario.puntos_actuales || 0);
+      const nuevoSaldo = Number((saldoAnterior + puntosGanados).toFixed(2));
+      await actualizarPuntosUsuario(usuario, nuevoSaldo);
 
       estadoPOS = {
         modo: 'IDLE',
@@ -616,7 +720,7 @@ app.get('/api/rfid', async (req, res) => {
           uid_tarjeta: usuario.uid_tarjeta,
           saldo_anterior: saldoAnterior,
           puntos_ganados: puntosGanados,
-          puntos_actuales: usuario.puntos_actuales,
+          puntos_actuales: nuevoSaldo,
         },
         compra: {
           total: totalCompra,
@@ -624,14 +728,14 @@ app.get('/api/rfid', async (req, res) => {
         },
       };
 
-      const usuariosActualizados = await Usuario.find().sort({ updatedAt: -1 });
+      const usuariosActualizados = await obtenerUsuarios();
       io.emit('usuarios:actualizados', usuariosActualizados);
       io.emit('pos:estado', estadoPOS);
       io.emit('pos:transaccion_exitosa', respuestaAcumular);
 
       emitirBitacora(
         'exito',
-        `${usuario.nombre} acumuló +${puntosGanados} pts (Compra: $${totalCompra.toFixed(2)} | Saldo: ${usuario.puntos_actuales} pts)`
+        `${usuario.nombre} acumuló +${puntosGanados} pts (Compra: $${totalCompra.toFixed(2)} | Saldo: ${nuevoSaldo} pts)`
       );
 
       return res.json(respuestaAcumular);
@@ -639,13 +743,12 @@ app.get('/api/rfid', async (req, res) => {
 
     // CASO 3: MODO [PAGAR CON PUNTOS] -> Verifica saldo >= totalCompra
     if (estadoPOS.modo === 'PAGAR') {
-      if (usuario.puntos_actuales >= totalCompra) {
-        const saldoAnterior = usuario.puntos_actuales;
+      const saldoDisponible = Number(usuario.puntos_actuales || 0);
+      if (saldoDisponible >= totalCompra) {
+        const saldoAnterior = saldoDisponible;
         const puntosDescontados = Number(totalCompra.toFixed(2));
-        usuario.puntos_actuales = Number(
-          (usuario.puntos_actuales - puntosDescontados).toFixed(2)
-        );
-        await usuario.save();
+        const nuevoSaldo = Number((saldoAnterior - puntosDescontados).toFixed(2));
+        await actualizarPuntosUsuario(usuario, nuevoSaldo);
 
         estadoPOS = {
           modo: 'IDLE',
@@ -664,26 +767,26 @@ app.get('/api/rfid', async (req, res) => {
             uid_tarjeta: usuario.uid_tarjeta,
             saldo_anterior: saldoAnterior,
             puntos_descontados: puntosDescontados,
-            puntos_actuales: usuario.puntos_actuales,
+            puntos_actuales: nuevoSaldo,
           },
           compra: {
             total: totalCompra,
           },
         };
 
-        const usuariosActualizados = await Usuario.find().sort({ updatedAt: -1 });
+        const usuariosActualizados = await obtenerUsuarios();
         io.emit('usuarios:actualizados', usuariosActualizados);
         io.emit('pos:estado', estadoPOS);
         io.emit('pos:transaccion_exitosa', respuestaPagoExitoso);
 
         emitirBitacora(
           'exito',
-          `${usuario.nombre} pagó ${puntosDescontados} pts con tarjeta RFID (Saldo restante: ${usuario.puntos_actuales} pts)`
+          `${usuario.nombre} pagó ${puntosDescontados} pts con tarjeta RFID (Saldo restante: ${nuevoSaldo} pts)`
         );
 
         return res.json(respuestaPagoExitoso);
       } else {
-        const faltante = Number((totalCompra - usuario.puntos_actuales).toFixed(2));
+        const faltante = Number((totalCompra - saldoDisponible).toFixed(2));
 
         estadoPOS = {
           modo: 'IDLE',
@@ -699,7 +802,7 @@ app.get('/api/rfid', async (req, res) => {
           usuario: {
             nombre: usuario.nombre,
             uid_tarjeta: usuario.uid_tarjeta,
-            puntos_actuales: usuario.puntos_actuales,
+            puntos_actuales: saldoDisponible,
             puntos_requeridos: totalCompra,
             puntos_faltantes: faltante,
           },
@@ -710,7 +813,7 @@ app.get('/api/rfid', async (req, res) => {
 
         emitirBitacora(
           'error',
-          `Pago rechazado a ${usuario.nombre}: Saldo insuficiente (Tiene ${usuario.puntos_actuales} pts, requiere ${totalCompra} pts)`
+          `Pago rechazado a ${usuario.nombre}: Saldo insuficiente (Tiene ${saldoDisponible} pts, requiere ${totalCompra} pts)`
         );
 
         return res.status(400).json(respuestaSaldoInsuficiente);
@@ -718,9 +821,11 @@ app.get('/api/rfid', async (req, res) => {
     }
   } catch (error) {
     console.error('Error en /api/rfid:', error);
+    emitirBitacora('error', `Error al procesar lectura RFID: ${error.message}`);
     res.status(500).json({
       ok: false,
       status: 'SERVER_ERROR',
+      detalle: error.message,
     });
   }
 });
@@ -735,9 +840,7 @@ io.on('connection', async (socket) => {
   let catalogo = [];
   try {
     catalogo = await obtenerCatalogo();
-    if (mongoose.connection.readyState === 1) {
-      usuarios = await Usuario.find().sort({ updatedAt: -1 });
-    }
+    usuarios = await obtenerUsuarios();
   } catch (err) {
     console.error('Error al consultar estado inicial:', err.message);
   }
