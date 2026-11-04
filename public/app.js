@@ -65,6 +65,7 @@ const dom = {
 
   // Modal 1: Compra Completada Exitosamente / Resultado Transacción
   modalTransaccion: document.getElementById('modal-transaccion'),
+  receiptModalCard: document.getElementById('receipt-modal-card'),
   receiptHeaderBox: document.getElementById('receipt-header-box'),
   receiptIcon: document.getElementById('receipt-icon'),
   receiptBadge: document.getElementById('receipt-badge'),
@@ -454,6 +455,7 @@ function mostrarModalCompraExitosa(resultado) {
   const saldoNuevo = Number(u.puntos_actuales || 0);
 
   // Ocultar controles de pago complementario y mostrar botón Aceptar
+  dom.receiptModalCard.classList.remove('is-mixed-mode');
   dom.cashComplementBox.classList.add('hidden');
   dom.btnCancelarCompraModal.classList.add('hidden');
   dom.btnConfirmarPagoMixto.classList.add('hidden');
@@ -554,23 +556,24 @@ function mostrarModalPagoRechazado(resultado) {
     faltante,
   };
 
+  dom.receiptModalCard.classList.add('is-mixed-mode');
   dom.receiptHeaderBox.className = 'receipt-hero receipt-rejected';
   dom.receiptIcon.className = 'ri-coins-line';
   dom.receiptBadge.textContent = 'SALDO PARCIAL EN TARJETA';
   dom.receiptTitle.textContent = 'Faltan Puntos — ¿Completar con Dinero?';
   dom.receiptSubtitle.textContent =
-    'Puedes usar los puntos disponibles de la tarjeta y cobrar la diferencia en efectivo.';
+    'Se descontarán los puntos disponibles de la tarjeta y el resto se cobra en efectivo.';
 
   dom.recExtraEfectivoRow.classList.add('hidden');
-  dom.recBalanceLabel.textContent = 'PUNTOS A TOMAR DE LA TARJETA';
   dom.recCliente.textContent = u.nombre || 'Cliente';
   dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
   dom.recTotal.textContent = `$${requerido.toFixed(2)}`;
   dom.recSaldoAnt.textContent = `${disponible.toFixed(2)} PTS`;
-  dom.recMovLabel.innerHTML = '<i class="ri-error-warning-line"></i> Faltante por Pagar en Efectivo';
-  dom.recMovVal.textContent = `$${faltante.toFixed(2)}`;
-  dom.recMovVal.className = 'r-val-highlight is-error';
-  dom.recSaldoNuevo.textContent = `-${disponible.toFixed(2)} PTS (Quedará en 0.00 PTS)`;
+  dom.recMovLabel.innerHTML = '<i class="ri-bank-card-2-line"></i> Puntos a Descontar';
+  dom.recMovVal.textContent = `-${disponible.toFixed(2)} PTS`;
+  dom.recMovVal.className = 'r-val-highlight is-deduct';
+  dom.recBalanceLabel.textContent = 'RESTANTE EN EFECTIVO';
+  dom.recSaldoNuevo.textContent = `$${faltante.toFixed(2)}`;
 
   // Configurar calculadora de efectivo recibido y cambio
   dom.labelFaltanteExacto.textContent = `Faltan: $${faltante.toFixed(2)}`;

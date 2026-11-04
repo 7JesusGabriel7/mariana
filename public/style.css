@@ -1123,17 +1123,30 @@ body {
   }
 }
 
-/* Modal de Comprobante de Compra Exitosa */
+/* Modal de Comprobante de Compra Exitosa y Pago Mixto */
 .receipt-modal-card {
   padding: 0;
   overflow: hidden;
-  max-width: 430px;
+  max-width: 450px;
+  transition: max-width 0.2s ease;
+}
+
+.receipt-modal-card.is-mixed-mode {
+  max-width: 720px;
 }
 
 .receipt-hero {
-  padding: 1.6rem 1.4rem 1.3rem;
+  padding: 1.35rem 1.4rem 1.15rem;
   text-align: center;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.receipt-modal-card.is-mixed-mode .receipt-hero {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  text-align: left;
+  padding: 1.1rem 1.4rem;
 }
 
 .receipt-hero.receipt-success {
@@ -1141,46 +1154,54 @@ body {
 }
 
 .receipt-hero.receipt-rejected {
-  background: radial-gradient(circle at top, rgba(239, 68, 68, 0.22), transparent 72%);
+  background: radial-gradient(circle at top, rgba(249, 115, 22, 0.18), transparent 75%);
 }
 
 .receipt-icon-circle {
-  width: 60px;
-  height: 60px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
-  margin: 0 auto 0.75rem;
+  margin: 0 auto 0.6rem;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 2rem;
+  font-size: 1.75rem;
+  flex-shrink: 0;
   background: var(--emerald-soft);
   color: var(--emerald);
   border: 1px solid rgba(16, 185, 129, 0.4);
-  box-shadow: 0 0 25px rgba(16, 185, 129, 0.25);
+  box-shadow: 0 0 22px rgba(16, 185, 129, 0.22);
+}
+
+.receipt-modal-card.is-mixed-mode .receipt-icon-circle {
+  margin: 0;
+  width: 50px;
+  height: 50px;
+  font-size: 1.55rem;
 }
 
 .receipt-rejected .receipt-icon-circle {
-  background: var(--crimson-soft);
-  color: var(--crimson);
-  border-color: rgba(239, 68, 68, 0.4);
-  box-shadow: 0 0 25px rgba(239, 68, 68, 0.25);
+  background: var(--brand-orange-soft);
+  color: var(--brand-orange);
+  border-color: rgba(249, 115, 22, 0.45);
+  box-shadow: 0 0 22px rgba(249, 115, 22, 0.22);
 }
 
 .receipt-type-tag {
   display: inline-block;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 700;
-  padding: 0.18rem 0.55rem;
+  padding: 0.15rem 0.55rem;
   border-radius: 999px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   color: var(--text-muted);
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.35rem;
 }
 
 .receipt-hero h3 {
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   font-weight: 700;
   color: var(--text-main);
 }
@@ -1188,14 +1209,36 @@ body {
 .receipt-hero p {
   font-size: 0.78rem;
   color: var(--text-muted);
-  margin-top: 0.25rem;
+  margin-top: 0.2rem;
 }
 
 .receipt-body {
-  padding: 1.25rem 1.4rem;
+  padding: 1.2rem 1.4rem;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+}
+
+.receipt-modal-card.is-mixed-mode .receipt-body {
+  display: grid;
+  grid-template-columns: 1fr 1.12fr;
+  gap: 1.15rem;
+  align-items: stretch;
+  padding: 1.15rem 1.4rem;
+}
+
+.receipt-summary-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  justify-content: space-between;
+}
+
+.receipt-modal-card.is-mixed-mode .receipt-summary-col {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.95rem 1.05rem;
 }
 
 .receipt-row {
@@ -1493,13 +1536,13 @@ body {
 
 /* Sección de Pago Complementario en Efectivo (Cuando faltan puntos) */
 .cash-complement-box {
-  margin-top: 0.9rem;
-  padding: 0.95rem 1rem;
+  padding: 0.95rem 1.05rem;
   border-radius: var(--radius-md);
-  background: rgba(249, 115, 22, 0.07);
-  border: 1px solid rgba(249, 115, 22, 0.35);
+  background: var(--bg-canvas);
+  border: 1px solid rgba(249, 115, 22, 0.4);
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 0.75rem;
 }
 
@@ -1509,26 +1552,34 @@ body {
   gap: 0.65rem;
 }
 
-.cash-complement-header > i {
-  font-size: 1.4rem;
+.cash-header-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--brand-orange-soft);
   color: var(--brand-orange);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
 }
 
 .cash-complement-header strong {
   display: block;
   font-size: 0.86rem;
-  color: var(--text-primary);
+  color: var(--text-main);
 }
 
 .cash-complement-header p {
-  font-size: 0.74rem;
-  color: var(--text-secondary);
+  font-size: 0.73rem;
+  color: var(--text-muted);
 }
 
 .cash-input-group {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.5rem;
 }
 
 .cash-input-group label {
@@ -1536,39 +1587,41 @@ body {
   justify-content: space-between;
   align-items: center;
   font-size: 0.76rem;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-weight: 600;
 }
 
 .faltante-pill {
-  padding: 0.15rem 0.5rem;
+  padding: 0.16rem 0.55rem;
   border-radius: 999px;
-  background: rgba(239, 68, 68, 0.16);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
   color: #fca5a5;
-  font-family: var(--font-mono);
+  font-family: 'JetBrains Mono', monospace;
   font-size: 0.74rem;
 }
 
 .cash-input-wrapper {
   display: flex;
   align-items: center;
-  background: var(--bg-main);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 0 0.75rem;
+  padding: 0 0.85rem;
+  transition: border-color 0.15s ease;
 }
 
 .cash-input-wrapper:focus-within {
   border-color: var(--brand-orange);
+  box-shadow: 0 0 0 2px rgba(249, 115, 22, 0.18);
 }
 
 .currency-prefix {
-  font-family: var(--font-mono);
+  font-family: 'JetBrains Mono', monospace;
   font-weight: 700;
   color: var(--brand-orange);
-  font-size: 1rem;
-  margin-right: 0.35rem;
+  font-size: 1.1rem;
+  margin-right: 0.4rem;
 }
 
 .cash-input-wrapper input {
@@ -1576,65 +1629,72 @@ body {
   background: transparent;
   border: none;
   outline: none;
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 1.05rem;
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.2rem;
   font-weight: 700;
   padding: 0.55rem 0;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.cash-input-wrapper input::-webkit-outer-spin-button,
+.cash-input-wrapper input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .quick-bills-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
   gap: 0.35rem;
 }
 
 .bill-pill {
-  flex: 1;
-  min-width: 52px;
-  padding: 0.35rem 0.5rem;
+  padding: 0.4rem 0.35rem;
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.14s ease;
+  text-align: center;
 }
 
 .bill-pill:hover {
   border-color: var(--brand-orange);
-  color: var(--text-primary);
-  background: rgba(249, 115, 22, 0.14);
+  color: var(--brand-orange);
+  background: var(--brand-orange-soft);
 }
 
 .cash-change-banner {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.65rem 0.85rem;
+  padding: 0.7rem 0.9rem;
   border-radius: var(--radius-sm);
   background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.35);
+  border: 1px solid rgba(16, 185, 129, 0.38);
 }
 
 .cash-change-banner.is-insufficient {
-  background: rgba(239, 68, 68, 0.12);
+  background: rgba(239, 68, 68, 0.1);
   border-color: rgba(239, 68, 68, 0.35);
 }
 
 .cash-change-banner span {
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .cash-change-banner strong {
-  font-family: var(--font-mono);
-  font-size: 1.15rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.2rem;
   font-weight: 700;
   color: #34d399;
 }
@@ -1644,6 +1704,20 @@ body {
   font-size: 0.92rem;
 }
 
+.receipt-modal-card.is-mixed-mode .receipt-footer {
+  display: grid;
+  grid-template-columns: 1fr 1.45fr;
+  gap: 0.75rem;
+  padding: 0 1.4rem 1.25rem;
+}
+
+.receipt-modal-card.is-mixed-mode .receipt-footer .btn-modal {
+  justify-content: center;
+  padding: 0.72rem 1rem;
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
 .hidden {
   display: none !important;
 }
@@ -1651,6 +1725,15 @@ body {
 @media (max-width: 1120px) {
   .pos-top-grid,
   .pos-bottom-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .receipt-modal-card.is-mixed-mode .receipt-body {
+    grid-template-columns: 1fr;
+  }
+  .receipt-modal-card.is-mixed-mode .receipt-footer {
     grid-template-columns: 1fr;
   }
 }

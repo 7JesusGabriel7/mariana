@@ -253,64 +253,68 @@
        MODAL 1: COMPRA COMPLETADA EXITOSAMENTE (COMPROBANTE DE OPERACIÓN RFID)
        ========================================================================== -->
   <div id="modal-transaccion" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card receipt-modal-card">
+    <div id="receipt-modal-card" class="modal-card receipt-modal-card">
       <div id="receipt-header-box" class="receipt-hero receipt-success">
         <div class="receipt-icon-circle">
           <i id="receipt-icon" class="ri-checkbox-circle-fill"></i>
         </div>
-        <span id="receipt-badge" class="receipt-type-tag">OPERACIÓN APROBADA</span>
-        <h3 id="receipt-title">¡Compra Completada Exitosamente!</h3>
-        <p id="receipt-subtitle">La transacción RFID se procesó y guardó en MongoDB.</p>
+        <div class="receipt-hero-text">
+          <span id="receipt-badge" class="receipt-type-tag">OPERACIÓN APROBADA</span>
+          <h3 id="receipt-title">¡Compra Completada Exitosamente!</h3>
+          <p id="receipt-subtitle">La transacción RFID se procesó y guardó en MongoDB.</p>
+        </div>
       </div>
 
       <div class="receipt-body">
-        <div class="receipt-row">
-          <span class="r-label"><i class="ri-user-3-line"></i> Cliente</span>
-          <strong id="rec-cliente" class="r-val">—</strong>
-        </div>
-        <div class="receipt-row">
-          <span class="r-label"><i class="ri-rfid-line"></i> UID Tarjeta RFID</span>
-          <span id="rec-uid" class="uid-badge">—</span>
-        </div>
-        <div class="receipt-row">
-          <span class="r-label"><i class="ri-shopping-cart-2-line"></i> Total de Compra</span>
-          <strong id="rec-total" class="r-val-mono">$0.00</strong>
-        </div>
-        <div class="receipt-row">
-          <span class="r-label"><i class="ri-history-line"></i> Saldo Anterior</span>
-          <span id="rec-saldo-ant" class="r-val-mono">0.00 PTS</span>
-        </div>
-        <div class="receipt-row">
-          <span id="rec-mov-label" class="r-label"><i class="ri-exchange-funds-line"></i> Puntos Abonados</span>
-          <strong id="rec-mov-val" class="r-val-highlight">+0.00 PTS</strong>
-        </div>
+        <div class="receipt-summary-col">
+          <div class="receipt-row">
+            <span class="r-label"><i class="ri-user-3-line"></i> Cliente</span>
+            <strong id="rec-cliente" class="r-val">—</strong>
+          </div>
+          <div class="receipt-row">
+            <span class="r-label"><i class="ri-rfid-line"></i> UID Tarjeta RFID</span>
+            <span id="rec-uid" class="uid-badge">—</span>
+          </div>
+          <div class="receipt-row">
+            <span class="r-label"><i class="ri-shopping-cart-2-line"></i> Total de Compra</span>
+            <strong id="rec-total" class="r-val-mono">$0.00</strong>
+          </div>
+          <div class="receipt-row">
+            <span class="r-label"><i class="ri-history-line"></i> Saldo en Tarjeta</span>
+            <span id="rec-saldo-ant" class="r-val-mono">0.00 PTS</span>
+          </div>
+          <div class="receipt-row">
+            <span id="rec-mov-label" class="r-label"><i class="ri-exchange-funds-line"></i> Puntos Abonados</span>
+            <strong id="rec-mov-val" class="r-val-highlight">+0.00 PTS</strong>
+          </div>
 
-        <!-- Fila extra para mostrar Efectivo y Cambio cuando es Pago Mixto -->
-        <div id="rec-extra-efectivo-row" class="receipt-row hidden">
-          <span class="r-label"><i class="ri-hand-coin-line"></i> Efectivo Recibido / Cambio</span>
-          <strong id="rec-extra-efectivo-val" class="r-val-mono">$0.00</strong>
-        </div>
+          <!-- Fila extra para mostrar Efectivo y Cambio cuando es Pago Mixto -->
+          <div id="rec-extra-efectivo-row" class="receipt-row hidden">
+            <span class="r-label"><i class="ri-hand-coin-line"></i> Efectivo Recibido</span>
+            <strong id="rec-extra-efectivo-val" class="r-val-mono">$0.00</strong>
+          </div>
 
-        <div class="receipt-divider"></div>
+          <div class="receipt-divider"></div>
 
-        <div class="receipt-total-balance">
-          <span id="rec-balance-label">NUEVO SALDO EN TARJETA</span>
-          <strong id="rec-saldo-nuevo">0.00 PTS</strong>
+          <div class="receipt-total-balance">
+            <span id="rec-balance-label">NUEVO SALDO EN TARJETA</span>
+            <strong id="rec-saldo-nuevo">0.00 PTS</strong>
+          </div>
         </div>
 
         <!-- SECCIÓN DE PAGO COMPLEMENTARIO EN EFECTIVO (CUANDO FALTAN PUNTOS) -->
         <div id="cash-complement-box" class="cash-complement-box hidden">
           <div class="cash-complement-header">
-            <i class="ri-coins-line"></i>
+            <div class="cash-header-icon"><i class="ri-coins-line"></i></div>
             <div>
-              <strong>Cubrir Faltante con Efectivo</strong>
-              <p>Se usarán los puntos disponibles de la tarjeta y el resto en dinero.</p>
+              <strong>Pagar Faltante con Efectivo</strong>
+              <p>Ingresa con cuánto paga el cliente para calcular el cambio</p>
             </div>
           </div>
 
           <div class="cash-input-group">
             <label for="input-efectivo-recibido">
-              <span>¿Con cuánto dinero paga el cliente? ($)</span>
+              <span>Efectivo recibido ($)</span>
               <strong id="label-faltante-exacto" class="faltante-pill">Faltan: $0.00</strong>
             </label>
             <div class="cash-input-wrapper">
@@ -320,7 +324,7 @@
                 id="input-efectivo-recibido"
                 min="0"
                 step="0.50"
-                placeholder="Ej. 100.00"
+                placeholder="0.00"
                 autocomplete="off"
               />
             </div>
@@ -336,7 +340,7 @@
           </div>
 
           <div id="cash-change-banner" class="cash-change-banner">
-            <span id="cash-change-label">CAMBIO A DEVOLVER AL CLIENTE</span>
+            <span id="cash-change-label">CAMBIO A DEVOLVER</span>
             <strong id="cash-change-amount">$0.00</strong>
           </div>
         </div>
