@@ -1,1162 +1,1500 @@
-// ============================================================================
-// APP.JS — LOGICA SPA DEL SISTEMA POS Y LEALTAD IOT (PRODUCCION CON ESP32)
-// ============================================================================
-
 const socket = io();
 
-// Iconos vectoriales disponibles para elegir al crear/editar productos
-const ICONOS_DISPONIBLES = [
-  'ri-hammer-line',
-  'ri-tools-line',
-  'ri-flashlight-line',
-  'ri-scissors-cut-line',
-  'ri-ruler-2-line',
-  'ri-settings-5-line',
-  'ri-slice-line',
-  'ri-compasses-2-line',
-  'ri-focus-3-line',
-  'ri-disc-line',
-  'ri-lock-2-line',
-  'ri-shield-check-line',
-  'ri-stack-line',
-  'ri-paint-brush-line',
-];
+// ============================================================================
+// ESTADO GLOBAL DE LA APLICACIÓN
+// ============================================================================
+const state = {
+  token: localStorage.getItem('pos_mat_token') || '',
+  user: null,
+  activeView: 'pos',
+  materiales: [],
+  clientes: [],
+  ventas: [],
+  dashboard: null,
+  corteActual: null,
+  historialCortes: [],
 
-// Estado local del Frontend
-let catalogo = [];
-let filtroBusqueda = '';
-let categoriaActiva = 'TODOS';
-let carrito = []; // [{ id, sku, nombre, precio, icono, cantidad }]
-let estadoPOS = {
-  modo: 'IDLE',
-  total: 0,
-  esperandoTarjeta: false,
+  // Estado del carrito POS
+  cart: [],
+  posSearch: '',
+  posCategory: 'TODOS',
+  deliveryMode: 'MOSTRADOR',
+  discountPct: 0,
+  applyIva: true,
+
+  // Estado del modal de cobro
+  checkoutMethod: 'EFECTIVO',
+  convertingQuote: null,
 };
 
-// Referencias del DOM
-const dom = {
-  esp32Badge: document.getElementById('esp32-badge'),
-  esp32Text: document.getElementById('esp32-text'),
-  socketBadge: document.getElementById('socket-badge'),
-  socketText: document.getElementById('socket-text'),
-  productosGrid: document.getElementById('productos-grid'),
-  catalogoContador: document.getElementById('catalogo-contador'),
-  inputBuscarProducto: document.getElementById('input-buscar-producto'),
-  categoriasBar: document.getElementById('categorias-bar'),
-  btnNuevoProducto: document.getElementById('btn-nuevo-producto'),
-  carritoLista: document.getElementById('carrito-lista'),
-  totalArticulos: document.getElementById('total-articulos'),
-  totalMonto: document.getElementById('total-monto'),
-  puntosPreview: document.getElementById('puntos-acumular-preview'),
-  btnVaciarCarrito: document.getElementById('btn-vaciar-carrito'),
-  btnAcumular: document.getElementById('btn-acumular'),
-  btnPagar: document.getElementById('btn-pagar'),
-  btnCobroGeneral: document.getElementById('btn-cobro-general'),
-  btnCancelarCompra: document.getElementById('btn-cancelar-compra'),
-  btnCancelarEspera: document.getElementById('btn-cancelar-espera'),
-  readerBanner: document.getElementById('estado-lector-banner'),
-  readerIcon: document.getElementById('reader-icon'),
-  readerTitle: document.getElementById('reader-title'),
-  readerSubtitle: document.getElementById('reader-subtitle'),
-  tablaUsuariosBody: document.getElementById('tabla-usuarios-body'),
-  usuariosContador: document.getElementById('usuarios-contador'),
-  terminalLog: document.getElementById('terminal-log'),
-  btnLimpiarBitacora: document.getElementById('btn-limpiar-bitacora'),
-
-  // Modal 1: Compra Completada Exitosamente / Resultado Transacción
-  modalTransaccion: document.getElementById('modal-transaccion'),
-  receiptModalCard: document.getElementById('receipt-modal-card'),
-  receiptHeaderBox: document.getElementById('receipt-header-box'),
-  receiptIcon: document.getElementById('receipt-icon'),
-  receiptBadge: document.getElementById('receipt-badge'),
-  receiptTitle: document.getElementById('receipt-title'),
-  receiptSubtitle: document.getElementById('receipt-subtitle'),
-  recCliente: document.getElementById('rec-cliente'),
-  recUid: document.getElementById('rec-uid'),
-  recTotal: document.getElementById('rec-total'),
-  recSaldoAnt: document.getElementById('rec-saldo-ant'),
-  recMovLabel: document.getElementById('rec-mov-label'),
-  recMovVal: document.getElementById('rec-mov-val'),
-  recExtraEfectivoRow: document.getElementById('rec-extra-efectivo-row'),
-  recExtraEfectivoVal: document.getElementById('rec-extra-efectivo-val'),
-  recBalanceLabel: document.getElementById('rec-balance-label'),
-  recSaldoNuevo: document.getElementById('rec-saldo-nuevo'),
-  cashComplementBox: document.getElementById('cash-complement-box'),
-  labelFaltanteExacto: document.getElementById('label-faltante-exacto'),
-  inputEfectivoRecibido: document.getElementById('input-efectivo-recibido'),
-  btnBillExacto: document.getElementById('btn-bill-exacto'),
-  cashChangeBanner: document.getElementById('cash-change-banner'),
-  cashChangeLabel: document.getElementById('cash-change-label'),
-  cashChangeAmount: document.getElementById('cash-change-amount'),
-  btnCancelarCompraModal: document.getElementById('btn-cancelar-compra-modal'),
-  btnConfirmarPagoMixto: document.getElementById('btn-confirmar-pago-mixto'),
-  btnCerrarTransaccion: document.getElementById('btn-cerrar-transaccion'),
-
-  // Modal 2: Agregar / Editar Producto
-  modalProducto: document.getElementById('modal-producto'),
-  modalProdTitulo: document.getElementById('modal-prod-titulo'),
-  modalProdSubtitulo: document.getElementById('modal-prod-subtitulo'),
-  formProducto: document.getElementById('form-producto'),
-  inputProdId: document.getElementById('input-prod-id'),
-  inputProdSku: document.getElementById('input-prod-sku'),
-  inputProdPrecio: document.getElementById('input-prod-precio'),
-  inputProdNombre: document.getElementById('input-prod-nombre'),
-  inputProdCategoria: document.getElementById('input-prod-categoria'),
-  inputProdIcono: document.getElementById('input-prod-icono'),
-  iconPickerGrid: document.getElementById('icon-picker-grid'),
-  modalProdError: document.getElementById('modal-prod-error'),
-  btnEliminarProducto: document.getElementById('btn-eliminar-producto'),
-  btnCerrarModalProd: document.getElementById('btn-cerrar-modal-prod'),
-
-  // Modal 3: Registro de Tarjeta RFID
-  modalRegistro: document.getElementById('modal-registro'),
-  modalAlertBanner: document.getElementById('modal-alert-banner'),
-  modalIcono: document.getElementById('modal-icono'),
-  modalTitulo: document.getElementById('modal-titulo'),
-  modalSubtitulo: document.getElementById('modal-subtitulo'),
-  formRegistro: document.getElementById('form-registro-usuario'),
-  inputUidNuevo: document.getElementById('input-uid-nuevo'),
-  inputNombreNuevo: document.getElementById('input-nombre-nuevo'),
-  inputPuntosIniciales: document.getElementById('input-puntos-iniciales'),
-  modalErrorMsg: document.getElementById('modal-error-msg'),
-  btnCerrarModal: document.getElementById('btn-cerrar-modal'),
-  btnAbrirModalManual: document.getElementById('btn-abrir-modal-manual'),
+const VIEW_META = {
+  pos: {
+    title: 'Punto de Venta',
+    subtitle: 'Venta de materiales en mostrador y entregas a obra',
+  },
+  dashboard: {
+    title: 'Dashboard y Reportes',
+    subtitle: 'Indicadores ejecutivos, ventas de los últimos 7 días y alertas',
+  },
+  ventas: {
+    title: 'Ventas y Cotizaciones',
+    subtitle: 'Historial de folios, reimpresión de tickets y cancelaciones',
+  },
+  inventario: {
+    title: 'Inventario de Materiales',
+    subtitle: 'Control de existencias, precios de venta y entradas de proveedor',
+  },
+  clientes: {
+    title: 'Clientes y Crédito',
+    subtitle: 'Directorio de contratistas, líneas de crédito y abonos',
+  },
+  corte: {
+    title: 'Corte de Caja',
+    subtitle: 'Resumen de ingresos del turno actual y cierre de arqueo',
+  },
 };
 
-// ============================================================================
-// 1. INDICADOR DE CONEXION DEL ESP32 FISICO
-// ============================================================================
+const $ = (id) => document.getElementById(id);
 
-function actualizarEstadoESP32(info = {}) {
-  if (info.conectado) {
-    dom.esp32Badge.className = 'status-pill status-online';
-    dom.esp32Text.textContent = info.ip
-      ? `ESP32 Conectado (${info.ip})`
-      : 'ESP32 Conectado';
-  } else {
-    dom.esp32Badge.className = 'status-pill status-offline';
-    dom.esp32Text.textContent = 'ESP32 Desconectado';
-  }
-}
-
-// ============================================================================
-// 2. CATALOGO DE PRODUCTOS, FILTROS Y CARRITO DE COMPRA
-// ============================================================================
-
-function obtenerTotalCarrito() {
-  return Number(
-    carrito
-      .reduce((acc, item) => acc + item.precio * item.cantidad, 0)
-      .toFixed(2)
+function fmtMoney(n) {
+  return (
+    '$' +
+    Number(n || 0).toLocaleString('es-MX', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
   );
 }
 
-function obtenerCantidadEnCarrito(idProducto) {
-  const encontrado = carrito.find((item) => String(item.id) === String(idProducto));
-  return encontrado ? encontrado.cantidad : 0;
-}
-
-function coincideCategoria(prodCategoria, filtroCat) {
-  if (filtroCat === 'TODOS') return true;
-  const cat = (prodCategoria || '').toLowerCase();
-  if (filtroCat === 'Herramienta') {
-    return cat.includes('herramienta') || cat.includes('plomería') || cat.includes('accesorios');
-  }
-  if (filtroCat === 'Electricidad') {
-    return cat.includes('electricidad') || cat.includes('eléctrica');
-  }
-  if (filtroCat === 'Medición') {
-    return cat.includes('medición') || cat.includes('corte') || cat.includes('fijación');
-  }
-  if (filtroCat === 'Seguridad') {
-    return cat.includes('seguridad') || cat.includes('pintura') || cat.includes('abrasivo');
-  }
-  return true;
-}
-
-function renderizarCatalogo() {
-  dom.productosGrid.innerHTML = '';
-  dom.catalogoContador.textContent = `${catalogo.length} SKUs`;
-
-  const termino = filtroBusqueda.trim().toLowerCase();
-  const productosFiltrados = catalogo.filter((p) => {
-    const pasaTexto =
-      p.nombre.toLowerCase().includes(termino) ||
-      p.sku.toLowerCase().includes(termino) ||
-      p.categoria.toLowerCase().includes(termino);
-    const pasaCat = coincideCategoria(p.categoria, categoriaActiva);
-    return pasaTexto && pasaCat;
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('es-MX', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
   });
+}
 
-  if (productosFiltrados.length === 0) {
-    dom.productosGrid.innerHTML = `
-      <div style="grid-column: 1 / -1; text-align: center; padding: 2rem; color: #71717a;">
-        <i class="ri-search-eye-line" style="font-size: 1.8rem; display: block; margin-bottom: 0.4rem;"></i>
-        No se encontraron productos con ese filtro.
-      </div>
-    `;
+function showToast(message, type = 'success') {
+  const wrap = $('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast is-${type}`;
+  const icon =
+    type === 'error' ? 'ri-error-warning-fill' : 'ri-checkbox-circle-fill';
+  el.innerHTML = `<i class="${icon}"></i><span>${message}</span>`;
+  wrap.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 3600);
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  if (state.token) {
+    headers.Authorization = `Bearer ${state.token}`;
+  }
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && url !== '/api/auth/login') {
+    cerrarSesionLocal();
+    throw new Error(data.error || 'Sesión expirada');
+  }
+  if (!res.ok) {
+    throw new Error(data.error || 'Error en la operación');
+  }
+  return data;
+}
+
+// ============================================================================
+// 1. AUTENTICACIÓN Y ARRANQUE
+// ============================================================================
+function mostrarLogin() {
+  $('login-screen').classList.remove('hidden');
+  $('app-shell').classList.add('hidden');
+  $('login-error').classList.add('hidden');
+}
+
+function mostrarApp() {
+  $('login-screen').classList.add('hidden');
+  $('app-shell').classList.remove('hidden');
+
+  if (state.user) {
+    $('user-name').textContent = state.user.nombre;
+    $('user-role').textContent = state.user.rol;
+    const iniciales = state.user.nombre
+      .split(' ')
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase();
+    $('user-avatar').textContent = iniciales || 'US';
+  }
+}
+
+function cerrarSesionLocal() {
+  state.token = '';
+  state.user = null;
+  localStorage.removeItem('pos_mat_token');
+  mostrarLogin();
+}
+
+async function cargarBootstrap() {
+  const data = await apiFetch('/api/bootstrap');
+  state.user = data.user;
+  aplicarDatosGlobales(data);
+  mostrarApp();
+}
+
+function aplicarDatosGlobales(payload) {
+  if (payload.materiales) state.materiales = payload.materiales;
+  if (payload.clientes) state.clientes = payload.clientes;
+  if (payload.ventas) state.ventas = payload.ventas;
+  if (payload.dashboard) state.dashboard = payload.dashboard;
+  if (payload.corteActual) state.corteActual = payload.corteActual;
+  if (payload.historialCortes) state.historialCortes = payload.historialCortes;
+
+  sincronizarCarrito();
+  renderClientesSelect();
+  renderCatalogoPOS();
+  renderCarritoPOS();
+  renderDashboard();
+  renderHistorialVentas();
+  renderInventario();
+  renderClientesGrid();
+  renderCorteCaja();
+
+  const alertas = state.dashboard?.kpis?.stockBajoCount || 0;
+  const badge = $('nav-badge-stock');
+  if (alertas > 0) {
+    badge.textContent = alertas;
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+
+  if (state.corteActual) {
+    $('topbar-turno-text').textContent = `Turno ${state.corteActual.folio_corte}`;
+  }
+}
+
+async function iniciarApp() {
+  iniciarReloj();
+  if (!state.token) {
+    mostrarLogin();
     return;
   }
-
-  productosFiltrados.forEach((prod) => {
-    const qtyEnCarrito = obtenerCantidadEnCarrito(prod.id);
-    const claseIcono =
-      prod.icono && prod.icono.startsWith('ri-') ? prod.icono : 'ri-tools-line';
-
-    const card = document.createElement('article');
-    card.className = `product-item ${qtyEnCarrito > 0 ? 'in-cart' : ''}`;
-    card.innerHTML = `
-      ${qtyEnCarrito > 0 ? `<span class="product-qty-badge">${qtyEnCarrito}</span>` : ''}
-      <div>
-        <div class="product-item-head">
-          <div class="product-icon-box">
-            <i class="${claseIcono}"></i>
-          </div>
-          <div class="product-head-right">
-            <span class="product-sku-tag">${prod.sku}</span>
-            <button type="button" class="btn-edit-product" title="Editar producto">
-              <i class="ri-pencil-line"></i>
-            </button>
-          </div>
-        </div>
-        <h3 class="product-title" style="margin-top: 0.55rem;">${prod.nombre}</h3>
-        <p class="product-cat">${prod.categoria}</p>
-      </div>
-      <div class="product-foot">
-        <span class="product-price">$${Number(prod.precio).toFixed(2)}</span>
-        <span class="product-add-icon" title="Agregar a la orden">
-          <i class="ri-add-line"></i>
-        </span>
-      </div>
-    `;
-
-    // Botón de editar producto (detiene la propagación para no agregar al carrito)
-    card.querySelector('.btn-edit-product').addEventListener('click', (e) => {
-      e.stopPropagation();
-      abrirModalProducto(prod);
-    });
-
-    // Clic en la tarjeta agrega el producto a la orden
-    card.addEventListener('click', () => modificarCantidadCarrito(prod, 1));
-    dom.productosGrid.appendChild(card);
-  });
+  try {
+    await cargarBootstrap();
+  } catch (err) {
+    cerrarSesionLocal();
+  }
 }
 
-function sincronizarCarritoConCatalogo() {
-  carrito = carrito
+function iniciarReloj() {
+  const actualizar = () => {
+    const ahora = new Date();
+    $('live-clock').textContent = ahora.toLocaleTimeString('es-MX', {
+      hour12: false,
+    });
+  };
+  actualizar();
+  setInterval(actualizar, 1000);
+}
+
+// ============================================================================
+// 2. NAVEGACIÓN ENTRE VISTAS
+// ============================================================================
+function cambiarVista(viewName) {
+  state.activeView = viewName;
+
+  document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === viewName);
+  });
+
+  document.querySelectorAll('.view-section').forEach((sec) => {
+    sec.classList.toggle('active', sec.id === `view-${viewName}`);
+  });
+
+  const meta = VIEW_META[viewName] || VIEW_META.pos;
+  $('view-title').textContent = meta.title;
+  $('view-subtitle').textContent = meta.subtitle;
+}
+
+// ============================================================================
+// 3. VISTA 1: PUNTO DE VENTA (CATÁLOGO Y CARRITO)
+// ============================================================================
+function renderClientesSelect() {
+  const sel = $('pos-client-select');
+  const prev = sel.value;
+  sel.innerHTML = '';
+
+  state.clientes.forEach((c) => {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    const creditoInfo =
+      c.limite_credito > 0
+        ? ` (Créd. disp: ${fmtMoney(Math.max(0, c.limite_credito - c.saldo_pendiente))})`
+        : '';
+    opt.textContent = `${c.nombre}${creditoInfo}`;
+    sel.appendChild(opt);
+  });
+
+  if (prev && state.clientes.some((c) => String(c.id) === String(prev))) {
+    sel.value = prev;
+  }
+}
+
+function obtenerCantidadEnCarrito(id) {
+  const item = state.cart.find((i) => String(i.id) === String(id));
+  return item ? item.cantidad : 0;
+}
+
+function sincronizarCarrito() {
+  state.cart = state.cart
     .map((item) => {
-      const actualizado = catalogo.find((p) => String(p.id) === String(item.id));
-      if (!actualizado) return null;
+      const m = state.materiales.find((x) => String(x.id) === String(item.id));
+      if (!m) return null;
       return {
-        ...actualizado,
-        cantidad: item.cantidad,
+        ...m,
+        cantidad: Math.min(item.cantidad, Math.max(1, m.stock || item.cantidad)),
       };
     })
     .filter(Boolean);
-  renderizarCarrito();
 }
 
-function modificarCantidadCarrito(producto, delta) {
-  if (estadoPOS.esperandoTarjeta) {
-    cambiarEstadoServidor('IDLE', 0);
+function renderCatalogoPOS() {
+  const grid = $('pos-materials-grid');
+  const q = state.posSearch.trim().toLowerCase();
+
+  const filtrados = state.materiales.filter((m) => {
+    const matchCat =
+      state.posCategory === 'TODOS' || m.categoria === state.posCategory;
+    const matchText =
+      !q ||
+      m.nombre.toLowerCase().includes(q) ||
+      m.sku.toLowerCase().includes(q) ||
+      m.categoria.toLowerCase().includes(q) ||
+      (m.unidad || '').toLowerCase().includes(q);
+    return matchCat && matchText;
+  });
+
+  $('pos-catalog-count').textContent = `${filtrados.length} materiales`;
+  grid.innerHTML = '';
+
+  if (filtrados.length === 0) {
+    grid.innerHTML = `<div class="cart-empty" style="grid-column:1/-1;"><i class="ri-search-eye-line"></i><p>No se encontraron materiales con ese filtro.</p></div>`;
+    return;
   }
 
-  const idx = carrito.findIndex((item) => String(item.id) === String(producto.id));
+  filtrados.forEach((m) => {
+    const qty = obtenerCantidadEnCarrito(m.id);
+    const sinStock = Number(m.stock) <= 0;
+    const stockBajo = Number(m.stock) <= Number(m.stock_minimo);
+    const badgeClass = sinStock
+      ? 'badge-danger'
+      : stockBajo
+        ? 'badge-warning'
+        : 'badge-success';
+
+    const card = document.createElement('article');
+    card.className = `mat-card ${qty > 0 ? 'in-cart' : ''} ${sinStock ? 'out-of-stock' : ''}`;
+    card.innerHTML = `
+      ${qty > 0 ? `<span class="mat-qty-badge">${qty}</span>` : ''}
+      <div>
+        <div class="mat-card-top">
+          <div class="mat-icon"><i class="${m.icono || 'ri-building-4-line'}"></i></div>
+          <span class="mat-sku">${m.sku}</span>
+        </div>
+        <h4 class="mat-title" style="margin-top:0.5rem;">${m.nombre}</h4>
+      </div>
+      <div>
+        <div class="mat-meta-row" style="margin-bottom:0.45rem;">
+          <span>${m.unidad}</span>
+          <span class="badge ${badgeClass}">Stock: ${m.stock}</span>
+        </div>
+        <div class="mat-foot">
+          <span class="mat-price">${fmtMoney(m.precio_venta)}</span>
+          <span class="mat-add-pill"><i class="ri-add-line"></i></span>
+        </div>
+      </div>
+    `;
+
+    if (!sinStock) {
+      card.addEventListener('click', () => agregarAlCarrito(m, 1));
+    }
+    grid.appendChild(card);
+  });
+}
+
+function agregarAlCarrito(material, delta) {
+  const idx = state.cart.findIndex((i) => String(i.id) === String(material.id));
   if (idx !== -1) {
-    carrito[idx].cantidad += delta;
-    if (carrito[idx].cantidad <= 0) {
-      carrito.splice(idx, 1);
+    const nueva = state.cart[idx].cantidad + delta;
+    if (nueva <= 0) {
+      state.cart.splice(idx, 1);
+    } else if (nueva > material.stock) {
+      showToast(`Stock máximo alcanzado (${material.stock} ${material.unidad})`, 'error');
+      return;
+    } else {
+      state.cart[idx].cantidad = nueva;
     }
   } else if (delta > 0) {
-    carrito.push({ ...producto, cantidad: delta });
+    if (material.stock < 1) {
+      showToast('Material sin existencias en patio', 'error');
+      return;
+    }
+    state.cart.push({ ...material, cantidad: 1 });
   }
-
-  renderizarCatalogo();
-  renderizarCarrito();
+  renderCatalogoPOS();
+  renderCarritoPOS();
 }
 
-function vaciarCarrito() {
-  carrito = [];
-  if (estadoPOS.esperandoTarjeta) {
-    cambiarEstadoServidor('IDLE', 0);
+function fijarCantidadCarrito(materialId, valor) {
+  const idx = state.cart.findIndex((i) => String(i.id) === String(materialId));
+  if (idx === -1) return;
+  const num = Number(valor);
+  if (isNaN(num) || num <= 0) {
+    state.cart.splice(idx, 1);
+  } else if (num > state.cart[idx].stock) {
+    showToast(`Stock disponible: ${state.cart[idx].stock}`, 'error');
+    state.cart[idx].cantidad = state.cart[idx].stock;
+  } else {
+    state.cart[idx].cantidad = num;
   }
-  renderizarCatalogo();
-  renderizarCarrito();
+  renderCatalogoPOS();
+  renderCarritoPOS();
 }
 
-function renderizarCarrito() {
-  const total = obtenerTotalCarrito();
-  const puntos15 = Number((total * 0.15).toFixed(2));
-  const totalUnidades = carrito.reduce((acc, item) => acc + item.cantidad, 0);
+function calcularTotalesOrden() {
+  const subtotal = Number(
+    state.cart
+      .reduce((acc, it) => acc + Number(it.precio_venta) * Number(it.cantidad), 0)
+      .toFixed(2)
+  );
+  const descPct = Math.min(50, Math.max(0, Number(state.discountPct) || 0));
+  const descuento = Number(((subtotal * descPct) / 100).toFixed(2));
+  const base = Number((subtotal - descuento).toFixed(2));
+  const iva = state.applyIva ? Number((base * 0.16).toFixed(2)) : 0;
+  const flete =
+    state.deliveryMode === 'ENTREGA_OBRA'
+      ? Math.max(0, Number($('pos-flete-amount').value) || 0)
+      : 0;
+  const total = Number((base + iva + flete).toFixed(2));
+  return { subtotal, descPct, descuento, iva, flete, total };
+}
 
-  dom.totalArticulos.textContent = `${totalUnidades} ${
-    totalUnidades === 1 ? 'unidad' : 'unidades'
+function renderCarritoPOS() {
+  const list = $('pos-cart-list');
+  const totals = calcularTotalesOrden();
+
+  $('cart-items-count').textContent = `${state.cart.length} ${
+    state.cart.length === 1 ? 'concepto' : 'conceptos'
   }`;
-  dom.totalMonto.textContent = `$${total.toFixed(2)}`;
-  dom.puntosPreview.textContent = `+${puntos15.toFixed(2)} PTS`;
 
-  if (carrito.length === 0) {
-    dom.carritoLista.innerHTML = `
-      <div class="cart-empty-state">
+  $('pos-subtotal').textContent = fmtMoney(totals.subtotal);
+  $('pos-iva-val').textContent = fmtMoney(totals.iva);
+  $('pos-grand-total').textContent = fmtMoney(totals.total);
+
+  if (totals.descuento > 0) {
+    $('pos-discount-line').classList.remove('hidden');
+    $('pos-discount-val').textContent = `-${fmtMoney(totals.descuento)} (${totals.descPct}%)`;
+  } else {
+    $('pos-discount-line').classList.add('hidden');
+  }
+
+  if (totals.flete > 0 && state.cart.length > 0) {
+    $('pos-flete-line').classList.remove('hidden');
+    $('pos-flete-val').textContent = fmtMoney(totals.flete);
+  } else {
+    $('pos-flete-line').classList.add('hidden');
+  }
+
+  const vacio = state.cart.length === 0;
+  $('btn-open-checkout').disabled = vacio;
+  $('btn-save-quote').disabled = vacio;
+  $('btn-cancel-order').disabled = vacio;
+
+  if (vacio) {
+    list.innerHTML = `
+      <div class="cart-empty">
         <i class="ri-inbox-archive-line"></i>
-        <p>Orden sin artículos</p>
-        <span>Haz clic en los productos del catálogo para sumarlos al total.</span>
+        <p>Orden sin materiales</p>
+        <span>Selecciona cemento, varilla o bloques del catálogo.</span>
       </div>
     `;
-    dom.btnAcumular.disabled = true;
-    dom.btnPagar.disabled = true;
-    dom.btnCobroGeneral.disabled = true;
-    dom.btnCancelarCompra.disabled = true;
     return;
   }
 
-  dom.btnAcumular.disabled = false;
-  dom.btnPagar.disabled = false;
-  dom.btnCobroGeneral.disabled = false;
-  dom.btnCancelarCompra.disabled = false;
-
-  dom.carritoLista.innerHTML = '';
-  carrito.forEach((item) => {
-    const subtotal = (item.precio * item.cantidad).toFixed(2);
-    const claseIcono =
-      item.icono && item.icono.startsWith('ri-') ? item.icono : 'ri-tools-line';
-
+  list.innerHTML = '';
+  state.cart.forEach((it) => {
     const row = document.createElement('div');
     row.className = 'cart-row';
+    const sub = it.precio_venta * it.cantidad;
     row.innerHTML = `
-      <div class="cart-row-left">
-        <i class="${claseIcono} cart-row-icon"></i>
-        <span class="cart-row-name">${item.nombre}</span>
+      <div class="cart-row-info">
+        <strong title="${it.nombre}">${it.nombre}</strong>
+        <small>${fmtMoney(it.precio_venta)} / ${it.unidad}</small>
       </div>
-      <div class="cart-row-right">
-        <div class="qty-controls">
-          <button class="btn-qty btn-restar" title="Restar 1"><i class="ri-subtract-line"></i></button>
-          <span class="qty-number">${item.cantidad}</span>
-          <button class="btn-qty btn-sumar" title="Sumar 1"><i class="ri-add-line"></i></button>
+      <div class="cart-row-controls">
+        <div class="qty-box">
+          <button type="button" class="btn-dec"><i class="ri-subtract-line"></i></button>
+          <input type="number" class="qty-input" value="${it.cantidad}" min="1" max="${it.stock}" />
+          <button type="button" class="btn-inc"><i class="ri-add-line"></i></button>
         </div>
-        <span class="cart-row-subtotal">$${subtotal}</span>
+        <span class="cart-row-sub">${fmtMoney(sub)}</span>
       </div>
     `;
-
-    row
-      .querySelector('.btn-restar')
-      .addEventListener('click', () => modificarCantidadCarrito(item, -1));
-    row
-      .querySelector('.btn-sumar')
-      .addEventListener('click', () => modificarCantidadCarrito(item, 1));
-    dom.carritoLista.appendChild(row);
-  });
-}
-
-// ============================================================================
-// 3. MODAL DE AGREGAR / EDITAR PRODUCTOS DEL CATALOGO
-// ============================================================================
-
-function renderizarSelectorIconos(iconoSeleccionado = 'ri-tools-line') {
-  dom.inputProdIcono.value = iconoSeleccionado;
-  dom.iconPickerGrid.innerHTML = '';
-
-  ICONOS_DISPONIBLES.forEach((claseIcono) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `icon-option ${claseIcono === iconoSeleccionado ? 'selected' : ''}`;
-    btn.innerHTML = `<i class="${claseIcono}"></i>`;
-    btn.addEventListener('click', () => {
-      renderizarSelectorIconos(claseIcono);
+    row.querySelector('.btn-dec').addEventListener('click', () => agregarAlCarrito(it, -1));
+    row.querySelector('.btn-inc').addEventListener('click', () => agregarAlCarrito(it, 1));
+    row.querySelector('.qty-input').addEventListener('change', (e) => {
+      fijarCantidadCarrito(it.id, e.target.value);
     });
-    dom.iconPickerGrid.appendChild(btn);
+    list.appendChild(row);
   });
 }
 
-function sugerirSiguienteSku() {
-  let maxNum = 0;
-  catalogo.forEach((p) => {
-    const match = String(p.sku || '').match(/(\d+)/);
-    if (match) {
-      const n = parseInt(match[1], 10);
-      if (n > maxNum) maxNum = n;
-    }
+function limpiarOrdenPOS() {
+  state.cart = [];
+  state.discountPct = 0;
+  $('pos-discount-pct').value = '0';
+  $('pos-delivery-address').value = '';
+  renderCatalogoPOS();
+  renderCarritoPOS();
+}
+
+// ============================================================================
+// 4. MODAL DE COBRO Y TICKET IMPRIMIBLE
+// ============================================================================
+function abrirModalCobro(cotizacionAConvertir = null) {
+  state.convertingQuote = cotizacionAConvertir;
+  state.checkoutMethod = 'EFECTIVO';
+  $('cobro-error').classList.add('hidden');
+  $('cobro-notas').value = '';
+
+  let clienteNombre = 'Público en General';
+  let entregaTexto = 'Mostrador';
+  let articulosTexto = '';
+  let totalCobrar = 0;
+
+  if (cotizacionAConvertir) {
+    $('cobro-modal-title').textContent = `Convertir ${cotizacionAConvertir.folio} a Venta`;
+    $('cobro-modal-sub').textContent =
+      'Se descontará el inventario y se emitirá un folio de venta oficial.';
+    clienteNombre = cotizacionAConvertir.cliente_nombre;
+    entregaTexto =
+      cotizacionAConvertir.tipo_entrega === 'ENTREGA_OBRA'
+        ? `Obra: ${cotizacionAConvertir.direccion_entrega || 'A domicilio'}`
+        : 'Mostrador';
+    articulosTexto = `${cotizacionAConvertir.items.length} conceptos`;
+    totalCobrar = Number(cotizacionAConvertir.total);
+  } else {
+    const cli =
+      state.clientes.find((c) => String(c.id) === String($('pos-client-select').value)) ||
+      state.clientes[0];
+    const totals = calcularTotalesOrden();
+    $('cobro-modal-title').textContent = 'Finalizar Venta en Caja';
+    $('cobro-modal-sub').textContent =
+      'Selecciona el método de pago y verifica el cambio a entregar.';
+    clienteNombre = cli ? cli.nombre : 'Público en General';
+    entregaTexto =
+      state.deliveryMode === 'ENTREGA_OBRA'
+        ? `Entrega a Obra (Flete ${fmtMoney(totals.flete)})`
+        : 'Mostrador';
+    articulosTexto = `${state.cart.length} conceptos`;
+    totalCobrar = totals.total;
+  }
+
+  $('cobro-cliente').textContent = clienteNombre;
+  $('cobro-entrega').textContent = entregaTexto;
+  $('cobro-articulos').textContent = articulosTexto;
+  $('cobro-total').textContent = fmtMoney(totalCobrar);
+  $('cobro-total').dataset.raw = String(totalCobrar);
+
+  $('cobro-efectivo-input').value = '';
+  seleccionarMetodoPago('EFECTIVO');
+  abrirModal('modal-cobro');
+  setTimeout(() => $('cobro-efectivo-input').focus(), 60);
+}
+
+function seleccionarMetodoPago(metodo) {
+  state.checkoutMethod = metodo;
+  document.querySelectorAll('.pay-method-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.method === metodo);
   });
-  return `FER-${String(maxNum + 1).padStart(3, '0')}`;
-}
 
-function abrirModalProducto(productoExistente = null) {
-  dom.modalProdError.classList.add('hidden');
+  $('pay-panel-efectivo').classList.toggle('hidden', metodo !== 'EFECTIVO');
+  $('pay-panel-digital').classList.toggle(
+    'hidden',
+    metodo !== 'TARJETA' && metodo !== 'TRANSFERENCIA'
+  );
+  $('pay-panel-credito').classList.toggle('hidden', metodo !== 'CREDITO');
 
-  if (productoExistente) {
-    // Modo Edición
-    dom.modalProdTitulo.textContent = 'Editar Producto Existente';
-    dom.modalProdSubtitulo.textContent = `Modificando el artículo [${productoExistente.sku}] del catálogo.`;
-    dom.inputProdId.value = productoExistente.id;
-    dom.inputProdSku.value = productoExistente.sku;
-    dom.inputProdNombre.value = productoExistente.nombre;
-    dom.inputProdPrecio.value = productoExistente.precio;
-    dom.inputProdCategoria.value = productoExistente.categoria || 'Herramienta Manual';
-    renderizarSelectorIconos(productoExistente.icono || 'ri-tools-line');
-    dom.btnEliminarProducto.classList.remove('hidden');
-  } else {
-    // Modo Nuevo Producto
-    dom.modalProdTitulo.textContent = 'Agregar Nuevo Producto';
-    dom.modalProdSubtitulo.textContent =
-      'Registra un nuevo artículo en el inventario de la ferretería.';
-    dom.inputProdId.value = '';
-    dom.inputProdSku.value = sugerirSiguienteSku();
-    dom.inputProdNombre.value = '';
-    dom.inputProdPrecio.value = '';
-    dom.inputProdCategoria.value = 'Herramienta Manual';
-    renderizarSelectorIconos('ri-tools-line');
-    dom.btnEliminarProducto.classList.add('hidden');
-  }
+  const total = Number($('cobro-total').dataset.raw || 0);
 
-  dom.modalProducto.classList.remove('hidden');
-  setTimeout(() => dom.inputProdNombre.focus(), 50);
-}
+  if (metodo === 'EFECTIVO') {
+    actualizarCambioCobro();
+  } else if (metodo === 'TARJETA' || metodo === 'TRANSFERENCIA') {
+    $('pay-digital-title').textContent =
+      metodo === 'TARJETA'
+        ? 'Cobro con Terminal Bancaria (Débito / Crédito)'
+        : 'Cobro por Transferencia Bancaria (SPEI)';
+    $('pay-digital-desc').textContent = `Monto exacto a confirmar: ${fmtMoney(total)}.`;
+    $('btn-confirm-sale').disabled = false;
+  } else if (metodo === 'CREDITO') {
+    const cliId = state.convertingQuote
+      ? state.convertingQuote.cliente_id
+      : $('pos-client-select').value;
+    const cli = state.clientes.find((c) => String(c.id) === String(cliId));
+    const limite = Number(cli?.limite_credito || 0);
+    const pendiente = Number(cli?.saldo_pendiente || 0);
+    const disponible = Number(Math.max(0, limite - pendiente).toFixed(2));
 
-function cerrarModalProducto() {
-  dom.modalProducto.classList.add('hidden');
-}
-
-// ============================================================================
-// 4. MODAL DE COBRO / CAMBIO Y COMPROBANTE DE COMPRA COMPLETADA
-// ============================================================================
-
-let contextoPagoMixto = null;
-
-function actualizarCalculoCambioMixto() {
-  if (!contextoPagoMixto) return;
-
-  const faltante = Number(contextoPagoMixto.faltante || 0);
-  const recibidoRaw = dom.inputEfectivoRecibido.value;
-  const recibido = recibidoRaw === '' ? 0 : Number(recibidoRaw);
-
-  if (faltante <= 0) {
-    const extraCambio = Math.max(0, isNaN(recibido) ? 0 : recibido);
-    dom.cashChangeBanner.classList.remove('is-insufficient');
-    dom.cashChangeLabel.textContent = 'CUBIERTO 100% CON PUNTOS — CAMBIO';
-    dom.cashChangeAmount.textContent = `$${extraCambio.toFixed(2)}`;
-    dom.btnConfirmarPagoMixto.disabled = false;
-    return;
-  }
-
-  if (isNaN(recibido) || recibido < faltante) {
-    const restaTodavia = Math.max(0, faltante - (isNaN(recibido) ? 0 : recibido));
-    dom.cashChangeBanner.classList.add('is-insufficient');
-    dom.cashChangeLabel.textContent = 'EFECTIVO INSUFICIENTE (FALTA POR CUBRIR)';
-    dom.cashChangeAmount.textContent = `Faltan $${restaTodavia.toFixed(2)}`;
-    dom.btnConfirmarPagoMixto.disabled = true;
-  } else {
-    const cambio = Number((recibido - faltante).toFixed(2));
-    dom.cashChangeBanner.classList.remove('is-insufficient');
-    dom.cashChangeLabel.textContent = 'CAMBIO A DEVOLVER AL CLIENTE';
-    dom.cashChangeAmount.textContent = `$${cambio.toFixed(2)}`;
-    dom.btnConfirmarPagoMixto.disabled = false;
-  }
-}
-
-function mostrarModalCompraExitosa(resultado) {
-  contextoPagoMixto = null;
-  const esAcumular = resultado.accion === 'ACUMULAR';
-  const esGeneral = resultado.accion === 'GENERAL';
-  const esPagoMixto = resultado.accion === 'PAGO_MIXTO';
-  const u = resultado.usuario || {};
-  const totalCompra = Number(resultado.compra?.total || 0);
-  const recibidoEfec = Number(resultado.compra?.efectivo_recibido || 0);
-  const cambioEfec = Number(resultado.compra?.cambio_entregado || 0);
-  const saldoAnt = Number(u.saldo_anterior || 0);
-  const saldoNuevo = Number(u.puntos_actuales || 0);
-
-  // Ocultar controles de calculadora y mostrar botón Aceptar
-  dom.receiptModalCard.classList.remove('is-mixed-mode');
-  dom.cashComplementBox.classList.add('hidden');
-  dom.btnCancelarCompraModal.classList.add('hidden');
-  dom.btnConfirmarPagoMixto.classList.add('hidden');
-  dom.btnCerrarTransaccion.classList.remove('hidden');
-  dom.recExtraEfectivoRow.classList.add('hidden');
-  dom.recBalanceLabel.textContent = 'NUEVO SALDO EN TARJETA';
-
-  dom.receiptHeaderBox.className = 'receipt-hero receipt-success';
-  dom.receiptIcon.className = 'ri-checkbox-circle-fill';
-  dom.receiptTitle.textContent = '¡Compra Completada Exitosamente!';
-
-  if (esGeneral) {
-    const perdidos = Number(u.puntos_perdidos || 0);
-    dom.receiptBadge.textContent = 'VENTA A CLIENTE EN GENERAL';
-    dom.receiptSubtitle.textContent =
-      'Pago directo registrado sin tarjeta RFID. Los puntos de esta compra se perdieron.';
-    dom.recCliente.textContent = u.nombre || 'Cliente en General';
-    dom.recUid.innerHTML = `<i class="ri-user-unfollow-line"></i> ${u.uid_tarjeta || 'SIN TARJETA'}`;
-    dom.recTotal.textContent = `$${totalCompra.toFixed(2)}`;
-    dom.recSaldoAnt.textContent = 'SIN MEMBRESÍA';
-    dom.recMovLabel.innerHTML = '<i class="ri-forbid-2-line"></i> Puntos Perdidos (15%)';
-    dom.recMovVal.textContent = `${perdidos.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight is-error';
-
-    dom.recExtraEfectivoRow.classList.remove('hidden');
-    dom.recExtraEfectivoVal.textContent = `Pagó con $${recibidoEfec.toFixed(2)}`;
-
-    dom.recBalanceLabel.textContent = 'CAMBIO / VUELTO A ENTREGAR';
-    dom.recSaldoNuevo.textContent = `$${cambioEfec.toFixed(2)}`;
-
-    dom.modalTransaccion.classList.remove('hidden');
-    setTimeout(() => dom.btnCerrarTransaccion.focus(), 60);
-    return;
-  }
-
-  if (esPagoMixto) {
-    const descontados = Number(u.puntos_descontados || 0);
-    const faltanteEfec = Number(resultado.compra?.faltante_efectivo || 0);
-
-    dom.receiptBadge.textContent = 'PAGO MIXTO (PUNTOS + EFECTIVO)';
-    dom.receiptSubtitle.textContent =
-      'Se descontaron los puntos disponibles de la tarjeta y el faltante se cubrió en efectivo.';
-    dom.recCliente.textContent = u.nombre || 'Cliente';
-    dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
-    dom.recTotal.textContent = `$${totalCompra.toFixed(2)}`;
-    dom.recSaldoAnt.textContent = `${saldoAnt.toFixed(2)} PTS`;
-    dom.recMovLabel.innerHTML = '<i class="ri-bank-card-2-line"></i> Puntos Usados + Efectivo';
-    dom.recMovVal.textContent = `-${descontados.toFixed(2)} PTS + $${faltanteEfec.toFixed(2)}`;
-    dom.recMovVal.className = 'r-val-highlight is-deduct';
-
-    dom.recExtraEfectivoRow.classList.remove('hidden');
-    dom.recExtraEfectivoVal.textContent = `Pagó con $${recibidoEfec.toFixed(2)} (Saldo RFID: 0.00 PTS)`;
-
-    dom.recBalanceLabel.textContent = 'CAMBIO / VUELTO A ENTREGAR';
-    dom.recSaldoNuevo.textContent = `$${cambioEfec.toFixed(2)}`;
-
-    dom.modalTransaccion.classList.remove('hidden');
-    setTimeout(() => dom.btnCerrarTransaccion.focus(), 60);
-    return;
-  }
-
-  if (esAcumular) {
-    const ganados = Number(u.puntos_ganados || 0);
-    dom.receiptBadge.textContent = 'ACUMULACIÓN DE PUNTOS (15%)';
-    dom.receiptSubtitle.textContent =
-      'Se cobró la venta en efectivo y se abonaron los puntos a la tarjeta RFID.';
-    dom.recMovLabel.innerHTML = '<i class="ri-award-line"></i> Puntos Abonados (15%)';
-    dom.recMovVal.textContent = `+${ganados.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight';
-
-    dom.recExtraEfectivoRow.classList.remove('hidden');
-    dom.recExtraEfectivoVal.textContent = `Pagó con $${recibidoEfec.toFixed(2)} | Cambio: $${cambioEfec.toFixed(2)}`;
-  } else {
-    const descontados = Number(u.puntos_descontados || totalCompra);
-    dom.receiptBadge.textContent = 'PAGO CON PUNTOS APROBADO';
-    dom.receiptSubtitle.textContent =
-      'El importe total de la compra fue cubierto con el saldo de puntos RFID.';
-    dom.recMovLabel.innerHTML = '<i class="ri-bank-card-2-line"></i> Puntos Canjeados';
-    dom.recMovVal.textContent = `-${descontados.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight is-deduct';
-
-    dom.recExtraEfectivoRow.classList.remove('hidden');
-    dom.recExtraEfectivoVal.textContent = 'Cubierto 100% con Puntos (Cambio: $0.00)';
-  }
-
-  dom.recCliente.textContent = u.nombre || 'Cliente';
-  dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
-  dom.recTotal.textContent = `$${totalCompra.toFixed(2)}`;
-  dom.recSaldoAnt.textContent = `${saldoAnt.toFixed(2)} PTS`;
-  dom.recSaldoNuevo.textContent = `${saldoNuevo.toFixed(2)} PTS`;
-
-  dom.modalTransaccion.classList.remove('hidden');
-  setTimeout(() => dom.btnCerrarTransaccion.focus(), 60);
-}
-
-function abrirModalPreCheckout(resultado) {
-  const tipo = resultado.tipoCheckout || 'PAGO_MIXTO';
-  const u = resultado.usuario || {};
-  const requerido = Number(u.puntos_requeridos || 0);
-  const disponible = Number(u.puntos_actuales || 0);
-  const faltante = Number(u.puntos_faltantes !== undefined ? u.puntos_faltantes : requerido);
-
-  contextoPagoMixto = {
-    tipoCheckout: tipo,
-    uid_tarjeta: u.uid_tarjeta || 'SIN TARJETA',
-    nombre: u.nombre || 'Cliente en General',
-    totalCompra: requerido,
-    puntosDisponibles: disponible,
-    faltante,
-  };
-
-  dom.receiptModalCard.classList.add('is-mixed-mode');
-  dom.recExtraEfectivoRow.classList.add('hidden');
-  dom.recCliente.textContent = contextoPagoMixto.nombre;
-  dom.recTotal.textContent = `$${requerido.toFixed(2)}`;
-
-  if (tipo === 'GENERAL') {
-    const perdidos = Number((requerido * 0.15).toFixed(2));
-    dom.receiptHeaderBox.className = 'receipt-hero receipt-rejected';
-    dom.receiptIcon.className = 'ri-cash-line';
-    dom.receiptBadge.textContent = 'COBRO EN CAJA — CLIENTE EN GENERAL';
-    dom.receiptTitle.textContent = 'Cobro en Efectivo (Sin Tarjeta RFID)';
-    dom.receiptSubtitle.textContent =
-      'Ingresa con cuánto dinero paga el cliente para calcular su cambio o cancela la orden.';
-    dom.recUid.innerHTML = '<i class="ri-user-unfollow-line"></i> SIN TARJETA';
-    dom.recSaldoAnt.textContent = 'N/A';
-    dom.recMovLabel.innerHTML = '<i class="ri-forbid-2-line"></i> Puntos que se pierden (15%)';
-    dom.recMovVal.textContent = `${perdidos.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight is-error';
-    dom.recBalanceLabel.textContent = 'TOTAL A COBRAR EN EFECTIVO';
-    dom.recSaldoNuevo.textContent = `$${faltante.toFixed(2)}`;
-    dom.labelFaltanteExacto.textContent = `Cobrar: $${faltante.toFixed(2)}`;
-    dom.btnConfirmarPagoMixto.innerHTML = '<i class="ri-cash-line"></i><span>Confirmar Cobro y Finalizar</span>';
-  } else if (tipo === 'ACUMULAR') {
-    const ganados = Number(u.puntos_ganados || requerido * 0.15);
-    dom.receiptHeaderBox.className = 'receipt-hero receipt-success';
-    dom.receiptIcon.className = 'ri-award-line';
-    dom.receiptBadge.textContent = 'MODO ACUMULAR PUNTOS (+15%)';
-    dom.receiptTitle.textContent = 'Cobrar Compra y Abonar Puntos RFID';
-    dom.receiptSubtitle.textContent =
-      'Ingresa con cuánto efectivo paga el cliente para calcular su cambio y sumarle sus puntos.';
-    dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
-    dom.recSaldoAnt.textContent = `${disponible.toFixed(2)} PTS`;
-    dom.recMovLabel.innerHTML = '<i class="ri-award-line"></i> Puntos a Abonar (+15%)';
-    dom.recMovVal.textContent = `+${ganados.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight';
-    dom.recBalanceLabel.textContent = 'TOTAL A COBRAR EN EFECTIVO';
-    dom.recSaldoNuevo.textContent = `$${faltante.toFixed(2)}`;
-    dom.labelFaltanteExacto.textContent = `Cobrar: $${faltante.toFixed(2)}`;
-    dom.btnConfirmarPagoMixto.innerHTML = '<i class="ri-check-double-line"></i><span>Cobrar y Abonar Puntos</span>';
-  } else if (tipo === 'PAGAR_PUNTOS_TOTAL') {
-    const nuevoSaldo = Math.max(0, disponible - requerido);
-    dom.receiptHeaderBox.className = 'receipt-hero receipt-success';
-    dom.receiptIcon.className = 'ri-bank-card-2-line';
-    dom.receiptBadge.textContent = 'SALDO RFID SUFICIENTE';
-    dom.receiptTitle.textContent = 'Confirmar Pago con Puntos RFID';
-    dom.receiptSubtitle.textContent =
-      'La tarjeta cubre el 100% de la compra. Puedes confirmar el canje o cancelar la compra.';
-    dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
-    dom.recSaldoAnt.textContent = `${disponible.toFixed(2)} PTS`;
-    dom.recMovLabel.innerHTML = '<i class="ri-bank-card-2-line"></i> Puntos a Descontar';
-    dom.recMovVal.textContent = `-${requerido.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight is-deduct';
-    dom.recBalanceLabel.textContent = 'SALDO RESTANTE EN TARJETA';
-    dom.recSaldoNuevo.textContent = `${nuevoSaldo.toFixed(2)} PTS`;
-    dom.labelFaltanteExacto.textContent = 'Efectivo requerido: $0.00';
-    dom.btnConfirmarPagoMixto.innerHTML = '<i class="ri-bank-card-2-line"></i><span>Confirmar Pago con Puntos</span>';
-  } else {
-    dom.receiptHeaderBox.className = 'receipt-hero receipt-rejected';
-    dom.receiptIcon.className = 'ri-coins-line';
-    dom.receiptBadge.textContent = 'SALDO PARCIAL EN TARJETA';
-    dom.receiptTitle.textContent = 'Faltan Puntos — ¿Completar con Dinero?';
-    dom.receiptSubtitle.textContent =
-      'Se descontarán los puntos disponibles de la tarjeta y el resto se cobra en efectivo.';
-    dom.recUid.innerHTML = `<i class="ri-rfid-line"></i> ${u.uid_tarjeta || '—'}`;
-    dom.recSaldoAnt.textContent = `${disponible.toFixed(2)} PTS`;
-    dom.recMovLabel.innerHTML = '<i class="ri-bank-card-2-line"></i> Puntos a Descontar';
-    dom.recMovVal.textContent = `-${disponible.toFixed(2)} PTS`;
-    dom.recMovVal.className = 'r-val-highlight is-deduct';
-    dom.recBalanceLabel.textContent = 'RESTANTE EN EFECTIVO';
-    dom.recSaldoNuevo.textContent = `$${faltante.toFixed(2)}`;
-    dom.labelFaltanteExacto.textContent = `Faltan: $${faltante.toFixed(2)}`;
-    dom.btnConfirmarPagoMixto.innerHTML = '<i class="ri-cash-line"></i><span>Cobrar Faltante y Finalizar</span>';
-  }
-
-  dom.inputEfectivoRecibido.value = faltante <= 0 ? '0.00' : '';
-  dom.cashComplementBox.classList.remove('hidden');
-  dom.btnCancelarCompraModal.classList.remove('hidden');
-  dom.btnConfirmarPagoMixto.classList.remove('hidden');
-  dom.btnCerrarTransaccion.classList.add('hidden');
-
-  actualizarCalculoCambioMixto();
-
-  dom.modalTransaccion.classList.remove('hidden');
-  setTimeout(() => {
-    if (faltante > 0) {
-      dom.inputEfectivoRecibido.focus();
+    if (limite <= 0) {
+      $('credito-status-title').textContent = 'Sin Línea de Crédito';
+      $('credito-status-desc').textContent =
+        'Este cliente solo opera de contado. Elige otro cliente o método de pago.';
+      $('btn-confirm-sale').disabled = true;
+    } else if (total > disponible) {
+      $('credito-status-title').textContent = 'Crédito Disponible Insuficiente';
+      $('credito-status-desc').textContent = `Disponible: ${fmtMoney(disponible)} | Requerido: ${fmtMoney(total)}.`;
+      $('btn-confirm-sale').disabled = true;
     } else {
-      dom.btnConfirmarPagoMixto.focus();
+      $('credito-status-title').textContent = `Crédito Autorizado — ${cli.nombre}`;
+      $('credito-status-desc').textContent = `Disponible actual: ${fmtMoney(disponible)} | Nuevo saldo tras venta: ${fmtMoney(pendiente + total)}.`;
+      $('btn-confirm-sale').disabled = false;
     }
-  }, 80);
+  }
 }
 
-function cerrarModalTransaccion() {
-  contextoPagoMixto = null;
-  dom.modalTransaccion.classList.add('hidden');
+function actualizarCambioCobro() {
+  if (state.checkoutMethod !== 'EFECTIVO') return;
+  const total = Number($('cobro-total').dataset.raw || 0);
+  const raw = $('cobro-efectivo-input').value;
+  const recibido = raw === '' ? 0 : Number(raw);
+
+  const box = $('cobro-change-box');
+  if (isNaN(recibido) || recibido < total) {
+    const falta = Math.max(0, total - (isNaN(recibido) ? 0 : recibido));
+    box.classList.add('is-insufficient');
+    $('cobro-change-label').textContent = 'EFECTIVO INSUFICIENTE';
+    $('cobro-change-val').textContent = `Faltan ${fmtMoney(falta)}`;
+    $('btn-confirm-sale').disabled = true;
+  } else {
+    const cambio = Number((recibido - total).toFixed(2));
+    box.classList.remove('is-insufficient');
+    $('cobro-change-label').textContent = 'CAMBIO A DEVOLVER';
+    $('cobro-change-val').textContent = fmtMoney(cambio);
+    $('btn-confirm-sale').disabled = false;
+  }
 }
 
-// ============================================================================
-// 5. GESTION DE ESTADO DEL POS
-// ============================================================================
+async function confirmarOperacionCaja() {
+  $('cobro-error').classList.add('hidden');
+  const efectivo = Number($('cobro-efectivo-input').value || 0);
 
-async function cambiarEstadoServidor(modo, total, cancelada = false) {
   try {
-    const res = await fetch('/api/estado', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ modo, total, cancelada }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      alert(data.error || 'No se pudo cambiar el estado');
-    }
-  } catch (err) {
-    console.error('Error al cambiar estado del POS:', err);
-  }
-}
-
-function cancelarCompraCompleta() {
-  carrito = [];
-  cerrarModalTransaccion();
-  cambiarEstadoServidor('IDLE', 0, true);
-  renderizarCatalogo();
-  renderizarCarrito();
-}
-
-function actualizarBannerEstado(estado) {
-  estadoPOS = estado;
-  dom.readerBanner.className = 'rfid-state-box';
-
-  if (estado.modo === 'ACUMULAR' && estado.esperandoTarjeta) {
-    const pts = (estado.total * 0.15).toFixed(2);
-    dom.readerBanner.classList.add('state-waiting-accumulate');
-    dom.readerIcon.className = 'ri-radar-line';
-    dom.btnCancelarEspera.classList.remove('hidden');
-    dom.readerTitle.textContent = 'ESPERANDO TARJETA RFID — MODO ACUMULAR';
-    dom.readerSubtitle.textContent = `Acerca la tarjeta al RC522 para abonar +${pts} pts (15% de $${estado.total.toFixed(2)})`;
-  } else if (estado.modo === 'PAGAR' && estado.esperandoTarjeta) {
-    dom.readerBanner.classList.add('state-waiting-pay');
-    dom.readerIcon.className = 'ri-radar-line';
-    dom.btnCancelarEspera.classList.remove('hidden');
-    dom.readerTitle.textContent = 'ESPERANDO TARJETA RFID — MODO PAGO';
-    dom.readerSubtitle.textContent = `Acerca la tarjeta al RC522 para descontar ${estado.total.toFixed(2)} pts`;
-  } else {
-    dom.readerBanner.classList.add('state-idle');
-    dom.readerIcon.className = 'ri-rfid-line';
-    dom.btnCancelarEspera.classList.add('hidden');
-    dom.readerTitle.textContent = 'LECTOR RC522 EN REPOSO';
-    dom.readerSubtitle.textContent = 'Agrega productos y selecciona una operación.';
-  }
-}
-
-// ============================================================================
-// 6. TABLA DE TARJETAS REGISTRADAS Y MODAL DE SEGURIDAD RFID
-// ============================================================================
-
-function renderizarUsuarios(usuarios = []) {
-  dom.usuariosContador.textContent = `${usuarios.length} ${
-    usuarios.length === 1 ? 'registro' : 'registros'
-  }`;
-  dom.tablaUsuariosBody.innerHTML = '';
-
-  if (usuarios.length === 0) {
-    dom.tablaUsuariosBody.innerHTML = `
-      <tr>
-        <td colspan="3" class="col-center" style="color: #71717a; padding: 1.5rem;">
-          Sin tarjetas RFID registradas en la base de datos. Pasa una tarjeta por el lector RC522 o haz clic en "Registrar UID".
-        </td>
-      </tr>
-    `;
-    return;
-  }
-
-  usuarios.forEach((u) => {
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>
-        <span class="uid-badge">
-          <i class="ri-rfid-line"></i>
-          ${u.uid_tarjeta}
-        </span>
-      </td>
-      <td><strong>${u.nombre}</strong></td>
-      <td class="col-right">
-        <span class="points-pill">${Number(u.puntos_actuales).toFixed(2)} PTS</span>
-      </td>
-    `;
-    dom.tablaUsuariosBody.appendChild(tr);
-  });
-}
-
-function abrirModalRegistro({ uid = '', esAlertaSeguridad = true } = {}) {
-  dom.modalErrorMsg.classList.add('hidden');
-  dom.inputUidNuevo.value = uid;
-  dom.inputNombreNuevo.value = '';
-  dom.inputPuntosIniciales.value = '0';
-
-  if (esAlertaSeguridad) {
-    dom.modalAlertBanner.classList.remove('manual-mode');
-    dom.modalIcono.className = 'ri-alarm-warning-line';
-    dom.modalTitulo.textContent = 'Tarjeta RFID Desconocida Detectada';
-    dom.modalSubtitulo.textContent = `El UID [${uid}] leído por el ESP32 no existe en MongoDB. La operación fue rechazada. Ingresa el nombre del cliente para autorizarlo.`;
-  } else {
-    dom.modalAlertBanner.classList.add('manual-mode');
-    dom.modalIcono.className = 'ri-id-card-line';
-    dom.modalTitulo.textContent = 'Alta Manual de Tarjeta RFID';
-    dom.modalSubtitulo.textContent =
-      'Ingresa el código UID hexadecimal del tag RC522 y el nombre del cliente.';
-  }
-
-  dom.modalRegistro.classList.remove('hidden');
-  setTimeout(() => {
-    if (uid) {
-      dom.inputNombreNuevo.focus();
+    let res;
+    if (state.convertingQuote) {
+      res = await apiFetch(`/api/ventas/${state.convertingQuote.id}/convertir`, {
+        method: 'POST',
+        body: JSON.stringify({
+          metodo_pago: state.checkoutMethod,
+          efectivo_recibido: efectivo,
+        }),
+      });
+      showToast(`Cotización convertida a venta ${res.venta.folio}`);
     } else {
-      dom.inputUidNuevo.focus();
+      const payload = {
+        tipo_documento: 'VENTA',
+        cliente_id: $('pos-client-select').value,
+        items: state.cart.map((it) => ({
+          material_id: it.id,
+          sku: it.sku,
+          cantidad: it.cantidad,
+        })),
+        descuento_pct: Number($('pos-discount-pct').value || 0),
+        iva_aplicado: $('pos-iva-toggle').checked,
+        flete_monto: Number($('pos-flete-amount').value || 0),
+        metodo_pago: state.checkoutMethod,
+        efectivo_recibido: efectivo,
+        tipo_entrega: state.deliveryMode,
+        direccion_entrega: $('pos-delivery-address').value.trim(),
+        notas: $('cobro-notas').value.trim(),
+      };
+      res = await apiFetch('/api/ventas', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      limpiarOrdenPOS();
+      showToast(`Venta ${res.venta.folio} completada con éxito`);
     }
-  }, 50);
-}
 
-function cerrarModalRegistro() {
-  dom.modalRegistro.classList.add('hidden');
-}
-
-// ============================================================================
-// 7. BITACORA DE EVENTOS EN VIVO
-// ============================================================================
-
-function obtenerConfigIconoLog(tipo) {
-  if (tipo === 'exito') {
-    return { icono: 'ri-checkbox-circle-fill', etiqueta: 'EXITO' };
+    cerrarModal('modal-cobro');
+    mostrarTicketVenta(res.venta);
+  } catch (err) {
+    $('cobro-error').textContent = err.message;
+    $('cobro-error').classList.remove('hidden');
   }
-  if (tipo === 'error') {
-    return { icono: 'ri-close-circle-fill', etiqueta: 'RECHAZO' };
-  }
-  return { icono: 'ri-information-fill', etiqueta: 'SISTEMA' };
 }
 
-function agregarEventoBitacora(evento, alInicio = true) {
-  const tipo = evento.tipo || 'info';
-  const cfg = obtenerConfigIconoLog(tipo);
+async function guardarCotizacion() {
+  if (state.cart.length === 0) return;
+  try {
+    const payload = {
+      tipo_documento: 'COTIZACION',
+      cliente_id: $('pos-client-select').value,
+      items: state.cart.map((it) => ({
+        material_id: it.id,
+        sku: it.sku,
+        cantidad: it.cantidad,
+      })),
+      descuento_pct: Number($('pos-discount-pct').value || 0),
+      iva_aplicado: $('pos-iva-toggle').checked,
+      flete_monto: Number($('pos-flete-amount').value || 0),
+      tipo_entrega: state.deliveryMode,
+      direccion_entrega: $('pos-delivery-address').value.trim(),
+      notas: 'Cotización sujeta a disponibilidad. Vigencia 7 días.',
+    };
+    const res = await apiFetch('/api/ventas', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    limpiarOrdenPOS();
+    showToast(`Cotización ${res.venta.folio} guardada`);
+    mostrarTicketVenta(res.venta);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
 
-  const mensajeLimpio = (evento.mensaje || '')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
-    .trim();
+function mostrarTicketVenta(venta) {
+  const esCot = venta.tipo_documento === 'COTIZACION';
+  const filas = (venta.items || [])
+    .map(
+      (it) => `
+      <tr>
+        <td>${it.cantidad} ${it.unidad || ''}</td>
+        <td>${it.nombre}</td>
+        <td class="num">${fmtMoney(it.subtotal)}</td>
+      </tr>
+    `
+    )
+    .join('');
 
-  const row = document.createElement('div');
-  row.className = `log-row log-${tipo}`;
-  row.innerHTML = `
-    <i class="${cfg.icono} log-icon"></i>
-    <div class="log-content">
-      <span class="log-time">[${evento.hora || '--:--:--'}]</span>
-      <span class="log-status-tag">${cfg.etiqueta}</span>
-      <span class="log-text">${mensajeLimpio}</span>
+  $('ticket-printable').innerHTML = `
+    <div class="ticket-header">
+      <h4>MATERIALES EL ROBLE S.A.</h4>
+      <p>Casa de Materiales para la Construcción</p>
+      <p>RFC: MRO180420KL9 · Sucursal Matriz</p>
+      <p><strong>${esCot ? 'COTIZACIÓN DE MATERIALES' : 'COMPROBANTE DE VENTA'}</strong></p>
+    </div>
+
+    <div class="ticket-meta">
+      <div><strong>Folio:</strong> ${venta.folio}</div>
+      <div><strong>Fecha:</strong> ${fmtDateTime(venta.fecha)}</div>
+      <div><strong>Cliente:</strong> ${venta.cliente_nombre}</div>
+      <div><strong>Atendió:</strong> ${venta.cajero_nombre}</div>
+      <div><strong>Entrega:</strong> ${
+        venta.tipo_entrega === 'ENTREGA_OBRA'
+          ? `Obra (${venta.direccion_entrega || 'Domicilio'})`
+          : 'En Mostrador / Patio'
+      }</div>
+      <div><strong>Estado:</strong> ${venta.estado}</div>
+    </div>
+
+    <table class="ticket-table">
+      <thead>
+        <tr>
+          <th>Cant.</th>
+          <th>Material</th>
+          <th class="num">Importe</th>
+        </tr>
+      </thead>
+      <tbody>${filas}</tbody>
+    </table>
+
+    <div class="ticket-totals">
+      <div><span>Subtotal:</span><span>${fmtMoney(venta.subtotal)}</span></div>
+      ${
+        venta.descuento_monto > 0
+          ? `<div><span>Descuento (${venta.descuento_pct}%):</span><span>-${fmtMoney(venta.descuento_monto)}</span></div>`
+          : ''
+      }
+      ${
+        venta.iva_monto > 0
+          ? `<div><span>IVA (16%):</span><span>${fmtMoney(venta.iva_monto)}</span></div>`
+          : ''
+      }
+      ${
+        venta.flete_monto > 0
+          ? `<div><span>Flete a Obra:</span><span>${fmtMoney(venta.flete_monto)}</span></div>`
+          : ''
+      }
+      <div class="ticket-grand"><span>TOTAL:</span><span>${fmtMoney(venta.total)}</span></div>
+      ${
+        !esCot
+          ? `<div><span>Método de Pago:</span><span>${venta.metodo_pago}</span></div>`
+          : ''
+      }
+      ${
+        venta.metodo_pago === 'EFECTIVO' && !esCot
+          ? `<div><span>Efectivo Recibido:</span><span>${fmtMoney(venta.efectivo_recibido)}</span></div>
+             <div><span><strong>Cambio Entregado:</strong></span><span><strong>${fmtMoney(venta.cambio)}</strong></span></div>`
+          : ''
+      }
+    </div>
+
+    ${venta.notas ? `<p style="font-size:0.68rem;"><strong>Nota:</strong> ${venta.notas}</p>` : ''}
+
+    <div class="ticket-footer">
+      <p>¡Gracias por construir con Materiales El Roble!</p>
+      <p>Revise su mercancía al salir de patio.</p>
     </div>
   `;
 
-  if (alInicio) {
-    dom.terminalLog.prepend(row);
+  abrirModal('modal-ticket');
+}
+
+// ============================================================================
+// 5. VISTA 2: DASHBOARD Y REPORTES
+// ============================================================================
+function renderDashboard() {
+  const d = state.dashboard;
+  if (!d) return;
+
+  $('kpi-hoy').textContent = fmtMoney(d.kpis.ingresosHoy);
+  $('kpi-hoy-ops').textContent = `${d.kpis.operacionesHoy} ventas hoy`;
+  $('kpi-7dias').textContent = fmtMoney(d.kpis.ingresos7Dias);
+  $('kpi-7dias-ops').textContent = `${d.kpis.operaciones7Dias} ventas cerradas`;
+  $('kpi-ticket').textContent = fmtMoney(d.kpis.ticketPromedio);
+  $('kpi-cotizaciones').textContent = `${d.kpis.cotizacionesPendientes} cotizaciones pendientes`;
+  $('kpi-cobrar').textContent = fmtMoney(d.kpis.cuentasPorCobrar);
+  $('kpi-stock-bajo').textContent = `${d.kpis.stockBajoCount} materiales con stock bajo`;
+
+  // Gráfica 7 días
+  const chart = $('chart-7dias');
+  const maxDia = Math.max(...d.serie7Dias.map((x) => x.total), 1);
+  chart.innerHTML = d.serie7Dias
+    .map((item) => {
+      const pct = Math.max(4, Math.round((item.total / maxDia) * 100));
+      const corto =
+        item.total >= 1000
+          ? `$${(item.total / 1000).toFixed(1)}k`
+          : `$${item.total.toFixed(0)}`;
+      return `
+        <div class="bar-col" title="${item.fecha}: ${fmtMoney(item.total)} (${item.operaciones} ops)">
+          <span class="bar-value">${corto}</span>
+          <div class="bar-track">
+            <div class="bar-fill" style="height:${pct}%"></div>
+          </div>
+          <span class="bar-label">${item.etiqueta}</span>
+        </div>
+      `;
+    })
+    .join('');
+
+  // Métodos de pago
+  const metodosWrap = $('chart-metodos');
+  const totalMetodos =
+    Object.values(d.porMetodoPago).reduce((a, b) => a + b, 0) || 1;
+  const etiquetas = {
+    EFECTIVO: { label: 'Efectivo', color: '#10b981' },
+    TRANSFERENCIA: { label: 'Transferencia SPEI', color: '#3b82f6' },
+    TARJETA: { label: 'Tarjeta Débito / Crédito', color: '#f97316' },
+    CREDITO: { label: 'Crédito a Contratistas', color: '#f59e0b' },
+  };
+  metodosWrap.innerHTML = Object.entries(d.porMetodoPago)
+    .map(([key, val]) => {
+      const pct = Math.round((val / totalMetodos) * 100);
+      const cfg = etiquetas[key] || { label: key, color: '#f97316' };
+      return `
+        <div class="breakdown-item">
+          <div class="breakdown-head">
+            <span>${cfg.label} (${pct}%)</span>
+            <strong>${fmtMoney(val)}</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${pct}%;background:${cfg.color}"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  // Top materiales
+  const topBody = $('dash-top-body');
+  topBody.innerHTML = d.topMateriales
+    .map(
+      (m) => `
+      <tr>
+        <td class="mono">${m.sku}</td>
+        <td><strong>${m.nombre}</strong></td>
+        <td class="col-right mono">${m.cantidad} ${m.unidad}</td>
+        <td class="col-right mono text-emerald"><strong>${fmtMoney(m.ingresos)}</strong></td>
+      </tr>
+    `
+    )
+    .join('');
+
+  // Alertas de stock bajo
+  const alertsWrap = $('dash-alerts-list');
+  if (d.alertasStock.length === 0) {
+    alertsWrap.innerHTML = `<div class="cart-empty"><i class="ri-checkbox-circle-line"></i><p>Todo el inventario está en niveles óptimos.</p></div>`;
   } else {
-    dom.terminalLog.appendChild(row);
+    alertsWrap.innerHTML = '';
+    d.alertasStock.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'alert-row';
+      row.innerHTML = `
+        <div>
+          <strong>${m.nombre}</strong>
+          <small>Stock: ${m.stock} ${m.unidad} (Mínimo: ${m.stock_minimo})</small>
+        </div>
+        <button type="button" class="btn-secondary" style="padding:0.35rem 0.65rem;font-size:0.74rem;">
+          <i class="ri-add-line"></i> Surtir
+        </button>
+      `;
+      row.querySelector('button').addEventListener('click', () => abrirModalStock(m));
+      alertsWrap.appendChild(row);
+    });
   }
 }
 
 // ============================================================================
-// 8. EVENTOS DEL DOM Y SUSCRIPCIONES SOCKET.IO
+// 6. VISTA 3: HISTORIAL DE VENTAS Y COTIZACIONES
 // ============================================================================
+function renderHistorialVentas() {
+  const tbody = $('ventas-table-body');
+  const q = $('ventas-search').value.trim().toLowerCase();
+  const est = $('ventas-filter-estado').value;
+  const met = $('ventas-filter-metodo').value;
 
-dom.inputBuscarProducto.addEventListener('input', (e) => {
-  filtroBusqueda = e.target.value;
-  renderizarCatalogo();
-});
-
-dom.categoriasBar.querySelectorAll('.cat-pill').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    dom.categoriasBar.querySelectorAll('.cat-pill').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    categoriaActiva = btn.getAttribute('data-cat');
-    renderizarCatalogo();
+  const filtradas = state.ventas.filter((v) => {
+    const matchText =
+      !q ||
+      v.folio.toLowerCase().includes(q) ||
+      v.cliente_nombre.toLowerCase().includes(q) ||
+      v.cajero_nombre.toLowerCase().includes(q);
+    const matchEst = est === 'TODAS' || v.estado === est;
+    const matchMet = met === 'TODOS' || v.metodo_pago === met;
+    return matchText && matchEst && matchMet;
   });
-});
 
-// Abrir modal para crear producto nuevo
-dom.btnNuevoProducto.addEventListener('click', () => {
-  abrirModalProducto(null);
-});
-
-dom.btnCerrarModalProd.addEventListener('click', cerrarModalProducto);
-
-dom.modalProducto.addEventListener('click', (e) => {
-  if (e.target === dom.modalProducto) cerrarModalProducto();
-});
-
-// Guardar (Crear o Editar) producto
-dom.formProducto.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  dom.modalProdError.classList.add('hidden');
-
-  const id = dom.inputProdId.value.trim();
-  const payload = {
-    sku: dom.inputProdSku.value.trim().toUpperCase(),
-    nombre: dom.inputProdNombre.value.trim(),
-    categoria: dom.inputProdCategoria.value,
-    precio: Number(dom.inputProdPrecio.value),
-    icono: dom.inputProdIcono.value || 'ri-tools-line',
-  };
-
-  try {
-    const url = id ? `/api/productos/${id}` : '/api/productos';
-    const method = id ? 'PUT' : 'POST';
-
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-
-    if (!res.ok) {
-      dom.modalProdError.textContent = data.error || 'Error al guardar el producto.';
-      dom.modalProdError.classList.remove('hidden');
-      return;
-    }
-
-    cerrarModalProducto();
-  } catch (err) {
-    dom.modalProdError.textContent = 'Error de conexión con el servidor.';
-    dom.modalProdError.classList.remove('hidden');
-  }
-});
-
-// Eliminar producto desde el modal de edición
-dom.btnEliminarProducto.addEventListener('click', async () => {
-  const id = dom.inputProdId.value.trim();
-  if (!id) return;
-
-  const nombre = dom.inputProdNombre.value;
-  if (!confirm(`¿Seguro que deseas eliminar "${nombre}" del catálogo?`)) {
+  tbody.innerHTML = '';
+  if (filtradas.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-dim);padding:1.5rem;">Sin registros que coincidan con el filtro.</td></tr>`;
     return;
   }
 
-  try {
-    const res = await fetch(`/api/productos/${id}`, { method: 'DELETE' });
-    if (res.ok) {
-      cerrarModalProducto();
+  filtradas.forEach((v) => {
+    const badgeEstado =
+      v.estado === 'COMPLETADA'
+        ? '<span class="badge badge-success">COMPLETADA</span>'
+        : v.estado === 'PENDIENTE'
+          ? '<span class="badge badge-warning">COTIZACIÓN</span>'
+          : '<span class="badge badge-danger">CANCELADA</span>';
+
+    const entrega =
+      v.tipo_entrega === 'ENTREGA_OBRA'
+        ? '<span class="badge badge-info"><i class="ri-truck-line"></i> Obra</span>'
+        : 'Mostrador';
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="mono"><strong>${v.folio}</strong></td>
+      <td class="mono">${fmtDateTime(v.fecha)}</td>
+      <td>${v.cliente_nombre}</td>
+      <td>${entrega}</td>
+      <td class="mono">${v.metodo_pago}</td>
+      <td>${badgeEstado}</td>
+      <td class="col-right mono"><strong>${fmtMoney(v.total)}</strong></td>
+      <td class="col-right">
+        <div class="table-actions">
+          <button type="button" class="btn-icon-sm btn-ver-ticket" title="Ver / Imprimir ticket">
+            <i class="ri-printer-line"></i>
+          </button>
+          ${
+            v.tipo_documento === 'COTIZACION' && v.estado === 'PENDIENTE'
+              ? `<button type="button" class="btn-icon-sm is-success btn-convertir" title="Convertir cotización a venta">
+                   <i class="ri-shopping-bag-3-line"></i>
+                 </button>`
+              : ''
+          }
+          ${
+            v.estado !== 'CANCELADA'
+              ? `<button type="button" class="btn-icon-sm is-danger btn-cancelar-vta" title="Cancelar operación">
+                   <i class="ri-close-circle-line"></i>
+                 </button>`
+              : ''
+          }
+        </div>
+      </td>
+    `;
+
+    tr.querySelector('.btn-ver-ticket').addEventListener('click', () =>
+      mostrarTicketVenta(v)
+    );
+
+    const btnConv = tr.querySelector('.btn-convertir');
+    if (btnConv) {
+      btnConv.addEventListener('click', () => abrirModalCobro(v));
     }
-  } catch (err) {
-    console.error('Error al eliminar producto:', err);
+
+    const btnCan = tr.querySelector('.btn-cancelar-vta');
+    if (btnCan) {
+      btnCan.addEventListener('click', async () => {
+        if (!confirm(`¿Seguro que deseas cancelar ${v.folio}? El stock será devuelto al inventario.`)) {
+          return;
+        }
+        try {
+          await apiFetch(`/api/ventas/${v.id}/cancelar`, { method: 'POST' });
+          showToast(`${v.folio} cancelada y stock restaurado`);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    }
+
+    tbody.appendChild(tr);
+  });
+}
+
+// ============================================================================
+// 7. VISTA 4: INVENTARIO DE MATERIALES
+// ============================================================================
+function renderInventario() {
+  const tbody = $('inv-table-body');
+  const q = $('inv-search').value.trim().toLowerCase();
+
+  $('inv-kpi-skus').textContent = state.materiales.length;
+  $('inv-kpi-valor').textContent = fmtMoney(
+    state.dashboard?.kpis?.valorInventario || 0
+  );
+  $('inv-kpi-bajo').textContent = state.dashboard?.kpis?.stockBajoCount || 0;
+
+  const filtrados = state.materiales.filter(
+    (m) =>
+      !q ||
+      m.nombre.toLowerCase().includes(q) ||
+      m.sku.toLowerCase().includes(q) ||
+      m.categoria.toLowerCase().includes(q) ||
+      (m.proveedor || '').toLowerCase().includes(q)
+  );
+
+  tbody.innerHTML = '';
+  filtrados.forEach((m) => {
+    const bajo = Number(m.stock) <= Number(m.stock_minimo);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="mono"><strong>${m.sku}</strong></td>
+      <td>
+        <strong>${m.nombre}</strong>
+        <div style="font-size:0.7rem;color:var(--text-dim);">${m.proveedor || ''}</div>
+      </td>
+      <td>${m.categoria}</td>
+      <td>${m.unidad}</td>
+      <td class="col-right mono">${fmtMoney(m.precio_compra)}</td>
+      <td class="col-right mono text-emerald"><strong>${fmtMoney(m.precio_venta)}</strong></td>
+      <td class="col-right">
+        <span class="badge ${bajo ? 'badge-danger' : 'badge-success'}">
+          ${m.stock} (Mín. ${m.stock_minimo})
+        </span>
+      </td>
+      <td class="col-right">
+        <div class="table-actions">
+          <button type="button" class="btn-icon-sm is-success btn-stock" title="Entrada de stock">
+            <i class="ri-add-box-line"></i>
+          </button>
+          <button type="button" class="btn-icon-sm btn-edit" title="Editar material">
+            <i class="ri-pencil-line"></i>
+          </button>
+          <button type="button" class="btn-icon-sm is-danger btn-del" title="Eliminar">
+            <i class="ri-delete-bin-6-line"></i>
+          </button>
+        </div>
+      </td>
+    `;
+
+    tr.querySelector('.btn-stock').addEventListener('click', () => abrirModalStock(m));
+    tr.querySelector('.btn-edit').addEventListener('click', () => abrirModalMaterial(m));
+    tr.querySelector('.btn-del').addEventListener('click', async () => {
+      if (!confirm(`¿Eliminar "${m.nombre}" (${m.sku}) del catálogo?`)) return;
+      try {
+        await apiFetch(`/api/materiales/${m.id}`, { method: 'DELETE' });
+        showToast('Material eliminado del inventario');
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    tbody.appendChild(tr);
+  });
+}
+
+function sugerirSkuLocal() {
+  let max = 0;
+  state.materiales.forEach((m) => {
+    const match = String(m.sku || '').match(/(\d+)/);
+    if (match) max = Math.max(max, parseInt(match[1], 10));
+  });
+  return `MAT-${String(max + 1).padStart(3, '0')}`;
+}
+
+function abrirModalMaterial(mat = null) {
+  $('mat-error').classList.add('hidden');
+  if (mat) {
+    $('mat-modal-title').textContent = `Editar Material (${mat.sku})`;
+    $('mat-id').value = mat.id;
+    $('mat-sku').value = mat.sku;
+    $('mat-categoria').value = mat.categoria;
+    $('mat-nombre').value = mat.nombre;
+    $('mat-unidad').value = mat.unidad;
+    $('mat-proveedor').value = mat.proveedor || '';
+    $('mat-costo').value = mat.precio_compra;
+    $('mat-precio').value = mat.precio_venta;
+    $('mat-stock').value = mat.stock;
+    $('mat-minimo').value = mat.stock_minimo;
+  } else {
+    $('mat-modal-title').textContent = 'Registrar Nuevo Material';
+    $('mat-id').value = '';
+    $('mat-sku').value = sugerirSkuLocal();
+    $('mat-categoria').value = 'Cementos y Morteros';
+    $('mat-nombre').value = '';
+    $('mat-unidad').value = 'Bulto 50kg';
+    $('mat-proveedor').value = '';
+    $('mat-costo').value = '';
+    $('mat-precio').value = '';
+    $('mat-stock').value = '50';
+    $('mat-minimo').value = '15';
+  }
+  abrirModal('modal-material');
+}
+
+function abrirModalStock(mat) {
+  $('stock-mat-id').value = mat.id;
+  $('stock-modal-name').textContent = `${mat.sku} — ${mat.nombre} (Actual: ${mat.stock} ${mat.unidad})`;
+  $('stock-tipo').value = 'ENTRADA';
+  $('stock-cantidad').value = '20';
+  abrirModal('modal-stock');
+}
+
+// ============================================================================
+// 8. VISTA 5: CLIENTES Y CRÉDITO
+// ============================================================================
+function renderClientesGrid() {
+  const grid = $('clientes-grid');
+  grid.innerHTML = '';
+
+  state.clientes.forEach((c) => {
+    const limite = Number(c.limite_credito || 0);
+    const saldo = Number(c.saldo_pendiente || 0);
+    const pct = limite > 0 ? Math.min(100, Math.round((saldo / limite) * 100)) : 0;
+
+    const card = document.createElement('article');
+    card.className = 'client-card';
+    card.innerHTML = `
+      <div class="client-card-head">
+        <div>
+          <strong>${c.nombre}</strong>
+          <div style="margin-top:0.2rem;"><span class="badge badge-info">${c.tipo}</span></div>
+        </div>
+        ${
+          saldo > 0
+            ? `<button type="button" class="btn-primary btn-abonar" style="padding:0.4rem 0.7rem;font-size:0.74rem;">
+                 <i class="ri-hand-coin-line"></i> Abonar
+               </button>`
+            : `<span class="badge badge-success">Al corriente</span>`
+        }
+      </div>
+
+      <div class="client-meta">
+        <span><i class="ri-file-text-line"></i> RFC: <strong class="mono">${c.rfc}</strong></span>
+        <span><i class="ri-phone-line"></i> ${c.telefono || 'Sin teléfono'}</span>
+        <span><i class="ri-map-pin-line"></i> ${c.direccion || 'Sin dirección'}</span>
+      </div>
+
+      <div class="client-credit-box">
+        <div class="client-credit-nums">
+          <span>Saldo Pendiente: <strong class="mono ${saldo > 0 ? 'text-crimson' : 'text-emerald'}">${fmtMoney(saldo)}</strong></span>
+          <span>Límite: <strong class="mono">${fmtMoney(limite)}</strong></span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" style="width:${pct}%;background:${pct > 75 ? '#ef4444' : '#f97316'}"></div>
+        </div>
+      </div>
+    `;
+
+    const btnAb = card.querySelector('.btn-abonar');
+    if (btnAb) {
+      btnAb.addEventListener('click', () => {
+        $('abono-error').classList.add('hidden');
+        $('abono-client-id').value = c.id;
+        $('abono-client-name').textContent = c.nombre;
+        $('abono-saldo-actual').textContent = fmtMoney(saldo);
+        $('abono-monto').value = saldo.toFixed(2);
+        $('abono-monto').max = saldo;
+        abrirModal('modal-abono');
+      });
+    }
+
+    grid.appendChild(card);
+  });
+}
+
+// ============================================================================
+// 9. VISTA 6: CORTE DE CAJA
+// ============================================================================
+function renderCorteCaja() {
+  const c = state.corteActual;
+  if (!c) return;
+
+  $('corte-folio').textContent = c.folio_corte;
+  $('corte-apertura').textContent = `Abierto: ${fmtDateTime(c.fecha_apertura)} · ${c.total_operaciones} ventas registradas`;
+  $('corte-fondo').textContent = fmtMoney(c.fondo_inicial);
+  $('corte-efectivo').textContent = fmtMoney(c.ventas_efectivo);
+  $('corte-abonos').textContent = fmtMoney(c.abonos_efectivo);
+  $('corte-tarjeta').textContent = fmtMoney(c.ventas_tarjeta);
+  $('corte-transferencia').textContent = fmtMoney(c.ventas_transferencia);
+  $('corte-credito').textContent = fmtMoney(c.ventas_credito);
+  $('corte-esperado').textContent = fmtMoney(c.efectivo_esperado);
+
+  actualizarDiferenciaCorte();
+
+  const tbody = $('corte-history-body');
+  if (state.historialCortes.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-dim);padding:1.2rem;">Sin cortes cerrados aún.</td></tr>`;
+  } else {
+    tbody.innerHTML = state.historialCortes
+      .map((h) => {
+        const diffClass =
+          h.diferencia === 0
+            ? 'text-emerald'
+            : h.diferencia > 0
+              ? 'text-brand'
+              : 'text-crimson';
+        return `
+          <tr>
+            <td class="mono"><strong>${h.folio_corte}</strong></td>
+            <td class="mono">${fmtDateTime(h.fecha_cierre)}</td>
+            <td>${h.cajero}</td>
+            <td class="col-right mono">${fmtMoney(h.efectivo_esperado)}</td>
+            <td class="col-right mono">${fmtMoney(h.efectivo_contado)}</td>
+            <td class="col-right mono ${diffClass}"><strong>${fmtMoney(h.diferencia)}</strong></td>
+            <td>${h.notas || '—'}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+}
+
+function actualizarDiferenciaCorte() {
+  if (!state.corteActual) return;
+  const esperado = Number(state.corteActual.efectivo_esperado || 0);
+  const raw = $('input-corte-contado').value;
+  if (raw === '') {
+    $('corte-diff-val').textContent = '$0.00';
+    $('corte-diff-val').className = '';
+    return;
+  }
+  const contado = Number(raw);
+  const diff = Number((contado - esperado).toFixed(2));
+  const valEl = $('corte-diff-val');
+  if (diff === 0) {
+    valEl.textContent = '$0.00 (Cuadrado)';
+    valEl.className = 'text-emerald';
+  } else if (diff > 0) {
+    valEl.textContent = `+${fmtMoney(diff)} (Sobrante)`;
+    valEl.className = 'text-brand';
+  } else {
+    valEl.textContent = `-${fmtMoney(Math.abs(diff))} (Faltante)`;
+    valEl.className = 'text-crimson';
+  }
+}
+
+// ============================================================================
+// 10. MODALES Y EVENTOS DEL DOM
+// ============================================================================
+function abrirModal(id) {
+  $(id).classList.remove('hidden');
+}
+
+function cerrarModal(id) {
+  $(id).classList.add('hidden');
+}
+
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => cerrarModal(btn.dataset.close));
+});
+
+document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) backdrop.classList.add('hidden');
+  });
+});
+
+// Login Events
+document.querySelectorAll('.demo-pill').forEach((pill) => {
+  pill.addEventListener('click', () => {
+    $('login-username').value = pill.dataset.user;
+    $('login-password').value = pill.dataset.pass;
+  });
+});
+
+$('btn-toggle-pass').addEventListener('click', () => {
+  const inp = $('login-password');
+  const icon = $('btn-toggle-pass').querySelector('i');
+  if (inp.type === 'password') {
+    inp.type = 'text';
+    icon.className = 'ri-eye-off-line';
+  } else {
+    inp.type = 'password';
+    icon.className = 'ri-eye-line';
   }
 });
 
-// Cerrar modal de comprobante de compra exitosa
-dom.btnCerrarTransaccion.addEventListener('click', cerrarModalTransaccion);
-dom.modalTransaccion.addEventListener('click', (e) => {
-  if (e.target === dom.modalTransaccion) cerrarModalTransaccion();
-});
-
-dom.btnAcumular.addEventListener('click', () => {
-  const total = obtenerTotalCarrito();
-  if (total > 0) cambiarEstadoServidor('ACUMULAR', total);
-});
-
-dom.btnPagar.addEventListener('click', () => {
-  const total = obtenerTotalCarrito();
-  if (total > 0) cambiarEstadoServidor('PAGAR', total);
-});
-
-dom.btnCobroGeneral.addEventListener('click', () => {
-  const total = obtenerTotalCarrito();
-  if (total <= 0) return;
-
-  abrirModalPreCheckout({
-    tipoCheckout: 'GENERAL',
-    usuario: {
-      nombre: 'Cliente en General',
-      uid_tarjeta: 'SIN TARJETA',
-      puntos_actuales: 0,
-      puntos_requeridos: total,
-      puntos_faltantes: total,
-    },
-  });
-});
-
-dom.btnCancelarEspera.addEventListener('click', () => {
-  cambiarEstadoServidor('IDLE', 0);
-});
-
-dom.btnCancelarCompra.addEventListener('click', cancelarCompraCompleta);
-dom.btnCancelarCompraModal.addEventListener('click', cancelarCompraCompleta);
-
-// Calculadora de efectivo recibido y cambio automático en modal de caja
-dom.inputEfectivoRecibido.addEventListener('input', actualizarCalculoCambioMixto);
-
-dom.btnBillExacto.addEventListener('click', () => {
-  if (!contextoPagoMixto) return;
-  dom.inputEfectivoRecibido.value = Number(contextoPagoMixto.faltante).toFixed(2);
-  actualizarCalculoCambioMixto();
-});
-
-document.querySelectorAll('.bill-pill[data-bill]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const montoBillete = Number(btn.getAttribute('data-bill') || 0);
-    dom.inputEfectivoRecibido.value = montoBillete.toFixed(2);
-    actualizarCalculoCambioMixto();
-  });
-});
-
-dom.btnConfirmarPagoMixto.addEventListener('click', async () => {
-  if (!contextoPagoMixto) return;
-
-  const efectivoRecibido = Number(dom.inputEfectivoRecibido.value || 0);
-  if (efectivoRecibido < contextoPagoMixto.faltante) return;
+$('form-login').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('login-error').classList.add('hidden');
+  const username = $('login-username').value.trim();
+  const password = $('login-password').value;
 
   try {
-    if (contextoPagoMixto.tipoCheckout === 'GENERAL') {
-      const res = await fetch('/api/cobro-general', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          total: contextoPagoMixto.totalCompra,
-          efectivo_recibido: efectivoRecibido,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        alert(data.error || 'No se pudo procesar el cobro en general.');
-      }
-      return;
-    }
-
-    const res = await fetch('/api/finalizar-compra', {
+    const res = await apiFetch('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    state.token = res.token;
+    state.user = res.user;
+    localStorage.setItem('pos_mat_token', res.token);
+    await cargarBootstrap();
+    showToast(`Bienvenido, ${res.user.nombre}`);
+  } catch (err) {
+    $('login-error').textContent = err.message;
+    $('login-error').classList.remove('hidden');
+  }
+});
+
+$('btn-logout').addEventListener('click', async () => {
+  try {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+  } catch (_) {}
+  cerrarSesionLocal();
+});
+
+// Sidebar Navigation
+document.querySelectorAll('.nav-item').forEach((btn) => {
+  btn.addEventListener('click', () => cambiarVista(btn.dataset.view));
+});
+
+// POS Events
+$('pos-search').addEventListener('input', (e) => {
+  state.posSearch = e.target.value;
+  renderCatalogoPOS();
+});
+
+$('pos-categories').querySelectorAll('.cat-pill').forEach((pill) => {
+  pill.addEventListener('click', () => {
+    $('pos-categories')
+      .querySelectorAll('.cat-pill')
+      .forEach((p) => p.classList.remove('active'));
+    pill.classList.add('active');
+    state.posCategory = pill.dataset.cat;
+    renderCatalogoPOS();
+  });
+});
+
+document.querySelectorAll('.delivery-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document
+      .querySelectorAll('.delivery-tab')
+      .forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    state.deliveryMode = tab.dataset.delivery;
+    $('delivery-extra-fields').classList.toggle(
+      'hidden',
+      state.deliveryMode !== 'ENTREGA_OBRA'
+    );
+    renderCarritoPOS();
+  });
+});
+
+$('pos-flete-amount').addEventListener('input', renderCarritoPOS);
+$('pos-discount-pct').addEventListener('input', (e) => {
+  state.discountPct = Number(e.target.value || 0);
+  renderCarritoPOS();
+});
+$('pos-iva-toggle').addEventListener('change', (e) => {
+  state.applyIva = e.target.checked;
+  renderCarritoPOS();
+});
+
+$('btn-clear-cart').addEventListener('click', limpiarOrdenPOS);
+$('btn-cancel-order').addEventListener('click', () => {
+  if (state.cart.length === 0) return;
+  limpiarOrdenPOS();
+  showToast('Orden cancelada en caja', 'error');
+});
+
+$('btn-open-checkout').addEventListener('click', () => abrirModalCobro(null));
+$('btn-save-quote').addEventListener('click', guardarCotizacion);
+
+// Modal Cobro Events
+document.querySelectorAll('.pay-method-btn').forEach((btn) => {
+  btn.addEventListener('click', () => seleccionarMetodoPago(btn.dataset.method));
+});
+
+$('cobro-efectivo-input').addEventListener('input', actualizarCambioCobro);
+$('btn-bill-exacto').addEventListener('click', () => {
+  $('cobro-efectivo-input').value = Number($('cobro-total').dataset.raw || 0).toFixed(2);
+  actualizarCambioCobro();
+});
+document.querySelectorAll('.bill-btn[data-bill]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    $('cobro-efectivo-input').value = Number(btn.dataset.bill).toFixed(2);
+    actualizarCambioCobro();
+  });
+});
+
+$('btn-confirm-sale').addEventListener('click', confirmarOperacionCaja);
+$('btn-print-ticket').addEventListener('click', () => window.print());
+
+// Filtros Ventas e Inventario
+$('ventas-search').addEventListener('input', renderHistorialVentas);
+$('ventas-filter-estado').addEventListener('change', renderHistorialVentas);
+$('ventas-filter-metodo').addEventListener('change', renderHistorialVentas);
+$('inv-search').addEventListener('input', renderInventario);
+
+// Formularios CRUD
+$('btn-new-material').addEventListener('click', () => abrirModalMaterial(null));
+$('form-material').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('mat-error').classList.add('hidden');
+  const id = $('mat-id').value.trim();
+  const payload = {
+    nombre: $('mat-nombre').value.trim(),
+    categoria: $('mat-categoria').value,
+    unidad: $('mat-unidad').value.trim(),
+    proveedor: $('mat-proveedor').value.trim(),
+    precio_compra: Number($('mat-costo').value || 0),
+    precio_venta: Number($('mat-precio').value || 0),
+    stock: Number($('mat-stock').value || 0),
+    stock_minimo: Number($('mat-minimo').value || 10),
+  };
+
+  try {
+    await apiFetch(id ? `/api/materiales/${id}` : '/api/materiales', {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    });
+    cerrarModal('modal-material');
+    showToast(id ? 'Material actualizado' : 'Material registrado en catálogo');
+  } catch (err) {
+    $('mat-error').textContent = err.message;
+    $('mat-error').classList.remove('hidden');
+  }
+});
+
+$('form-stock').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = $('stock-mat-id').value;
+  try {
+    await apiFetch(`/api/materiales/${id}/stock`, {
+      method: 'POST',
       body: JSON.stringify({
-        tipo_checkout: contextoPagoMixto.tipoCheckout,
-        uid_tarjeta: contextoPagoMixto.uid_tarjeta,
-        total_compra: contextoPagoMixto.totalCompra,
-        efectivo_recibido: efectivoRecibido,
+        tipo: $('stock-tipo').value,
+        cantidad: Number($('stock-cantidad').value || 0),
       }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      alert(data.error || 'Error al finalizar la compra.');
-    }
+    cerrarModal('modal-stock');
+    showToast('Inventario actualizado correctamente');
   } catch (err) {
-    console.error('Error al confirmar compra:', err);
+    showToast(err.message, 'error');
   }
 });
 
-dom.btnVaciarCarrito.addEventListener('click', vaciarCarrito);
-
-dom.btnLimpiarBitacora.addEventListener('click', () => {
-  dom.terminalLog.innerHTML = '';
+$('btn-new-client').addEventListener('click', () => {
+  $('form-cliente').reset();
+  abrirModal('modal-cliente');
 });
 
-dom.btnAbrirModalManual.addEventListener('click', () => {
-  abrirModalRegistro({ uid: '', esAlertaSeguridad: false });
-});
-
-dom.btnCerrarModal.addEventListener('click', cerrarModalRegistro);
-
-dom.modalRegistro.addEventListener('click', (e) => {
-  if (e.target === dom.modalRegistro) cerrarModalRegistro();
-});
-
-dom.formRegistro.addEventListener('submit', async (e) => {
+$('form-cliente').addEventListener('submit', async (e) => {
   e.preventDefault();
-  dom.modalErrorMsg.classList.add('hidden');
-
-  const uid_tarjeta = dom.inputUidNuevo.value.trim().toUpperCase();
-  const nombre = dom.inputNombreNuevo.value.trim();
-  const puntos_actuales = Number(dom.inputPuntosIniciales.value) || 0;
-
   try {
-    const res = await fetch('/api/usuarios', {
+    await apiFetch('/api/clientes', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid_tarjeta, nombre, puntos_actuales }),
+      body: JSON.stringify({
+        nombre: $('cli-nombre').value.trim(),
+        tipo: $('cli-tipo').value,
+        rfc: $('cli-rfc').value.trim(),
+        telefono: $('cli-telefono').value.trim(),
+        direccion: $('cli-direccion').value.trim(),
+        limite_credito: Number($('cli-credito').value || 0),
+      }),
     });
-    const data = await res.json();
-
-    if (!res.ok) {
-      dom.modalErrorMsg.textContent =
-        data.error || 'Error al registrar tarjeta.';
-      dom.modalErrorMsg.classList.remove('hidden');
-      return;
-    }
-
-    cerrarModalRegistro();
+    cerrarModal('modal-cliente');
+    showToast('Cliente registrado correctamente');
   } catch (err) {
-    dom.modalErrorMsg.textContent = 'Error de conexión con el servidor.';
-    dom.modalErrorMsg.classList.remove('hidden');
+    showToast(err.message, 'error');
   }
 });
 
-// Eventos Socket.IO
-socket.on('connect', () => {
-  dom.socketBadge.className = 'status-pill status-online';
-  dom.socketText.textContent = 'Servidor Online';
-});
-
-socket.on('disconnect', () => {
-  dom.socketBadge.className = 'status-pill status-offline';
-  dom.socketText.textContent = 'Servidor Offline';
-});
-
-socket.on('init:datos', (datos) => {
-  if (datos.catalogo) {
-    catalogo = datos.catalogo;
-    renderizarCatalogo();
-  }
-  if (datos.usuarios) {
-    renderizarUsuarios(datos.usuarios);
-  }
-  if (datos.estadoPOS) {
-    actualizarBannerEstado(datos.estadoPOS);
-  }
-  if (datos.estadoESP32) {
-    actualizarEstadoESP32(datos.estadoESP32);
-  }
-  if (Array.isArray(datos.bitacora)) {
-    dom.terminalLog.innerHTML = '';
-    datos.bitacora.forEach((ev) => agregarEventoBitacora(ev, false));
+$('form-abono').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('abono-error').classList.add('hidden');
+  const id = $('abono-client-id').value;
+  try {
+    await apiFetch(`/api/clientes/${id}/abono`, {
+      method: 'POST',
+      body: JSON.stringify({
+        monto: Number($('abono-monto').value || 0),
+        metodo_pago: $('abono-metodo').value,
+      }),
+    });
+    cerrarModal('modal-abono');
+    showToast('Abono registrado en cuenta del cliente');
+  } catch (err) {
+    $('abono-error').textContent = err.message;
+    $('abono-error').classList.remove('hidden');
   }
 });
 
-socket.on('catalogo:actualizado', (nuevoCatalogo) => {
-  catalogo = nuevoCatalogo;
-  renderizarCatalogo();
-  sincronizarCarritoConCatalogo();
+// Corte de caja
+$('input-corte-contado').addEventListener('input', actualizarDiferenciaCorte);
+$('form-corte-cerrar').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!confirm('¿Confirmas cerrar el turno actual y abrir un nuevo corte de caja?')) {
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/corte/cerrar', {
+      method: 'POST',
+      body: JSON.stringify({
+        efectivo_contado: Number($('input-corte-contado').value || 0),
+        nuevo_fondo_inicial: Number($('input-corte-nuevo-fondo').value || 2500),
+        notas: $('input-corte-notas').value.trim(),
+      }),
+    });
+    $('input-corte-contado').value = '';
+    $('input-corte-notas').value = '';
+    showToast(`Corte ${res.corteCerrado.folio_corte} cerrado correctamente`);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 });
 
-socket.on('esp32:estado', (infoESP32) => {
-  actualizarEstadoESP32(infoESP32);
+// Sincronización en tiempo real por Socket.IO
+socket.on('pos:sync', (payload) => {
+  if (state.token) {
+    aplicarDatosGlobales(payload);
+  }
 });
 
-socket.on('pos:estado', (nuevoEstado) => {
-  actualizarBannerEstado(nuevoEstado);
-});
-
-socket.on('usuarios:actualizados', (usuarios) => {
-  renderizarUsuarios(usuarios);
-});
-
-socket.on('bitacora:evento', (evento) => {
-  agregarEventoBitacora(evento, true);
-});
-
-socket.on('pos:transaccion_exitosa', (resultado) => {
-  carrito = [];
-  renderizarCatalogo();
-  renderizarCarrito();
-  mostrarModalCompraExitosa(resultado);
-});
-
-socket.on('pos:pre_checkout', (datos) => {
-  abrirModalPreCheckout(datos);
-});
-
-socket.on('pos:transaccion_rechazada', (resultado) => {
-  abrirModalPreCheckout(resultado);
-});
-
-socket.on('rfid:lectura', (consulta) => {
-  const u = consulta.usuario || {};
-  dom.readerBanner.className = 'rfid-state-box state-waiting-accumulate';
-  dom.readerIcon.className = 'ri-bank-card-line';
-  dom.readerTitle.textContent = `TARJETA DETECTADA: ${(u.nombre || 'CLIENTE').toUpperCase()} (${u.uid_tarjeta || '—'})`;
-  dom.readerSubtitle.textContent = `Saldo disponible: ${Number(u.puntos_actuales || 0).toFixed(2)} PTS — Selecciona productos y haz clic en Acumular o Pagar.`;
-
-  setTimeout(() => {
-    if (!estadoPOS.esperandoTarjeta) {
-      actualizarBannerEstado(estadoPOS);
-    }
-  }, 6000);
-});
-
-socket.on('rfid:desconocido', (payload) => {
-  abrirModalRegistro({
-    uid: payload.uid,
-    esAlertaSeguridad: true,
-  });
-});
+iniciarApp();

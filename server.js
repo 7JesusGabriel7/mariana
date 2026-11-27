@@ -1,12 +1,24 @@
 require('dotenv').config();
 const path = require('path');
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
-const Usuario = require('./models/Usuario');
-const Producto = require('./models/Producto');
+
+const Material = require('./models/Material');
+const Cliente = require('./models/Cliente');
+const Venta = require('./models/Venta');
+const CuentaUsuario = require('./models/CuentaUsuario');
+const CorteCaja = require('./models/CorteCaja');
+const {
+  hashPassword,
+  CUENTAS_INICIALES,
+  MATERIALES_INICIALES,
+  CLIENTES_INICIALES,
+  generarVentasImaginarias,
+} = require('./seedData');
 
 const app = express();
 const server = http.createServer(app);
@@ -19,12 +31,10 @@ const io = new Server(server, {
 
 const PORT = process.env.PORT || 3000;
 const MONGO_URI =
-  process.env.MONGO_URI || 'mongodb://localhost:27017/ferreteria_iot';
+  process.env.MONGO_URI || 'mongodb://localhost:27017/casa_materiales_pos';
 
-// Desactivar el buffering de Mongoose para que nunca bloquee peticiones si MongoDB no está conectado en Render
 mongoose.set('bufferCommands', false);
 
-// Middlewares y soporte para proxy inverso (Render / Cloud)
 app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
@@ -34,1068 +44,1427 @@ app.get('/health', (req, res) => {
   res.status(200).json({
     ok: true,
     status: 'UP',
+    sistema: 'Casa de Materiales POS',
     mongoConectado: mongoose.connection.readyState === 1,
   });
 });
 
 // ============================================================================
-// 1. CATALOGO BASE Y CAPA DE PERSISTENCIA HIBRIDA (MONGODB + MEMORIA EN NUBE)
+// 1. SESIONES DE AUTENTICACION Y CAPA DE PERSISTENCIA HIBRIDA (MONGO + MEMORIA)
 // ============================================================================
-const PRODUCTOS_INICIALES = [
-  { sku: 'FER-001', nombre: 'Martillo de Uña 16 oz', categoria: 'Herramienta Manual', precio: 180, icono: 'ri-hammer-line' },
-  { sku: 'FER-002', nombre: 'Clavos de Acero 2" (1 Kg)', categoria: 'Fijación', precio: 20, icono: 'ri-hammer-line' },
-  { sku: 'FER-003', nombre: 'Pinzas de Electricista 8"', categoria: 'Electricidad', precio: 220, icono: 'ri-scissors-cut-line' },
-  { sku: 'FER-004', nombre: 'Juego Destornilladores (6 pzas)', categoria: 'Herramienta Manual', precio: 260, icono: 'ri-tools-line' },
-  { sku: 'FER-005', nombre: 'Cinta Métrica Uso Rudo 5m', categoria: 'Medición', precio: 115, icono: 'ri-ruler-2-line' },
-  { sku: 'FER-006', nombre: 'Taladro Percutor 1/2" 650W', categoria: 'Herramienta Eléctrica', precio: 980, icono: 'ri-flashlight-line' },
-  { sku: 'FER-007', nombre: 'Llave Ajustable Perico 10"', categoria: 'Plomería / Mecánica', precio: 245, icono: 'ri-settings-5-line' },
-  { sku: 'FER-008', nombre: 'Arco con Segueta Profesional', categoria: 'Corte', precio: 175, icono: 'ri-slice-line' },
-  { sku: 'FER-009', nombre: 'Nivel de Burbuja Aluminio 24"', categoria: 'Medición', precio: 310, icono: 'ri-compasses-2-line' },
-  { sku: 'FER-010', nombre: 'Juego de Brocas Mixtas (12 pzas)', categoria: 'Accesorios', precio: 290, icono: 'ri-focus-3-line' },
-  { sku: 'FER-011', nombre: 'Cinta de Aislar Alta Tensión', categoria: 'Electricidad', precio: 35, icono: 'ri-disc-line' },
-  { sku: 'FER-012', nombre: 'Candado de Acero Laminado 50mm', categoria: 'Seguridad', precio: 195, icono: 'ri-lock-2-line' },
-  { sku: 'FER-013', nombre: 'Guantes de Carnaza Reforzados', categoria: 'Seguridad Industrial', precio: 130, icono: 'ri-shield-check-line' },
-  { sku: 'FER-014', nombre: 'Paquete Lija para Madera (10 hjs)', categoria: 'Abrasivos', precio: 85, icono: 'ri-stack-line' },
-  { sku: 'FER-015', nombre: 'Pintura Esmalte Anticorrosivo 1L', categoria: 'Pinturas', precio: 340, icono: 'ri-paint-brush-line' },
-];
+const sesionesActivas = new Map(); // token -> { id, username, nombre, rol, loginAt }
 
-// Tarjetas RFID registradas localmente exportadas como semilla inicial para Render
-const USUARIOS_INICIALES = [
-  {
-    _id: '6aea68427decb5c79a7bfdd7',
-    nombre: 'salomon',
-    uid_tarjeta: 'B3546A06',
-    puntos_actuales: 32.75,
-    updatedAt: '2026-11-03T23:03:38.518Z',
-  },
-  {
-    _id: '6aea64caf955056e01f989f4',
-    nombre: 'ignacio cruz',
-    uid_tarjeta: 'D89C909E',
-    puntos_actuales: 51.75,
-    updatedAt: '2026-11-03T23:02:53.758Z',
-  },
-];
-
-// Almacenamiento de respaldo en memoria por si Render aún no tiene MONGO_URI conectado
-let productosMemoria = PRODUCTOS_INICIALES.map((p, idx) => ({
-  id: String(idx + 1),
-  ...p,
+let cuentasMemoria = CUENTAS_INICIALES.map((c, idx) => ({
+  id: `usr-${idx + 1}`,
+  ...c,
 }));
-let usuariosMemoria = USUARIOS_INICIALES.map((u) => ({ ...u }));
 
-function mongoEstaConectado() {
+let materialesMemoria = MATERIALES_INICIALES.map((m, idx) => ({
+  id: `mat-${idx + 1}`,
+  ...m,
+}));
+
+let clientesMemoria = CLIENTES_INICIALES.map((c, idx) => ({
+  id: c.id_seed || `cli-${idx + 1}`,
+  nombre: c.nombre,
+  tipo: c.tipo,
+  rfc: c.rfc,
+  telefono: c.telefono,
+  direccion: c.direccion,
+  limite_credito: c.limite_credito,
+  saldo_pendiente: c.saldo_pendiente,
+}));
+
+let ventasMemoria = generarVentasImaginarias(
+  materialesMemoria,
+  clientesMemoria
+).map((v, idx) => ({
+  id: `vta-${idx + 1}`,
+  ...v,
+}));
+
+const inicioHoy = new Date();
+inicioHoy.setHours(7, 30, 0, 0);
+
+let cortesMemoria = [
+  {
+    id: 'corte-prev-1',
+    folio_corte: 'CORTE-2026-0098',
+    fecha_apertura: new Date(inicioHoy.getTime() - 24 * 60 * 60 * 1000),
+    fecha_cierre: new Date(inicioHoy.getTime() - 13 * 60 * 60 * 1000),
+    cajero: 'Sofía Ramírez',
+    fondo_inicial: 2500,
+    ventas_efectivo: 8420,
+    ventas_tarjeta: 12350,
+    ventas_transferencia: 16890,
+    ventas_credito: 4500,
+    abonos_efectivo: 2000,
+    efectivo_esperado: 12920,
+    efectivo_contado: 12920,
+    diferencia: 0,
+    total_operaciones: 14,
+    notas: 'Cierre sin novedades. Fondo guardado para turno siguiente.',
+    estado: 'CERRADO',
+  },
+  {
+    id: 'corte-actual',
+    folio_corte: 'CORTE-2026-0099',
+    fecha_apertura: inicioHoy,
+    fecha_cierre: null,
+    cajero: 'Sofía Ramírez',
+    fondo_inicial: 2500,
+    ventas_efectivo: 0,
+    ventas_tarjeta: 0,
+    ventas_transferencia: 0,
+    ventas_credito: 0,
+    abonos_efectivo: 1500,
+    efectivo_esperado: 4000,
+    efectivo_contado: 0,
+    diferencia: 0,
+    total_operaciones: 0,
+    notas: '',
+    estado: 'ABIERTO',
+  },
+];
+
+function mongoConectado() {
   return mongoose.connection.readyState === 1;
 }
 
-async function obtenerCatalogo() {
-  if (!mongoEstaConectado()) {
-    return [...productosMemoria].sort((a, b) => a.sku.localeCompare(b.sku));
-  }
-  const docs = await Producto.find().sort({ sku: 1 });
-  return docs.map((d) => ({
-    id: d._id.toString(),
-    sku: d.sku,
-    nombre: d.nombre,
-    categoria: d.categoria,
-    precio: d.precio,
-    icono: d.icono,
-  }));
-}
-
-async function obtenerUsuarios() {
-  if (!mongoEstaConectado()) {
-    return [...usuariosMemoria];
-  }
-  return await Usuario.find().sort({ updatedAt: -1 });
-}
-
-async function buscarUsuarioPorUid(uid) {
-  if (!mongoEstaConectado()) {
-    return usuariosMemoria.find((u) => u.uid_tarjeta === uid) || null;
-  }
-  return await Usuario.findOne({ uid_tarjeta: uid });
-}
-
-async function crearNuevoUsuario({ nombre, uid_tarjeta, puntos_actuales }) {
-  if (!mongoEstaConectado()) {
-    const nuevo = {
-      _id: `mem-${Date.now()}`,
-      nombre,
-      uid_tarjeta,
-      puntos_actuales,
-      updatedAt: new Date().toISOString(),
-    };
-    usuariosMemoria.unshift(nuevo);
-    return nuevo;
-  }
-  return await Usuario.create({ nombre, uid_tarjeta, puntos_actuales });
-}
-
-async function actualizarPuntosUsuario(usuario, nuevosPuntos) {
-  usuario.puntos_actuales = nuevosPuntos;
-  if (mongoEstaConectado() && typeof usuario.save === 'function') {
-    await usuario.save();
-  } else {
-    const idx = usuariosMemoria.findIndex(
-      (u) => u.uid_tarjeta === usuario.uid_tarjeta
-    );
-    if (idx !== -1) {
-      usuariosMemoria[idx].puntos_actuales = nuevosPuntos;
-      usuariosMemoria[idx].updatedAt = new Date().toISOString();
-    }
-  }
+function normalizarDoc(doc) {
+  if (!doc) return null;
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  obj.id = obj.id || (obj._id ? obj._id.toString() : undefined);
+  return obj;
 }
 
 // ============================================================================
-// 2. ESTADO DEL PUNTO DE VENTA Y TELEMETRIA DE CONEXION DEL ESP32
+// 2. HELPERS DE DATOS (SOPORTAN MONGODB Y FALLBACK EN MEMORIA)
 // ============================================================================
-let estadoPOS = {
-  modo: 'IDLE', // 'IDLE' | 'ACUMULAR' | 'PAGAR'
-  total: 0,
-  esperandoTarjeta: false,
-  ultimaActualizacion: null,
-};
-
-let estadoESP32 = {
-  conectado: false,
-  ip: null,
-  rssi: null,
-  rc522: null,
-  ultimoLatido: 0,
-};
-
-const TIMEOUT_ESP32_MS = 35000;
-const historialBitacora = [];
-const MAX_HISTORIAL = 50;
-
-function emitirBitacora(tipo, mensaje, extra = {}) {
-  const evento = {
-    id: `${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-    timestamp: new Date().toISOString(),
-    hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
-    tipo, // 'exito' | 'error' | 'info'
-    mensaje,
-    ...extra,
-  };
-
-  historialBitacora.unshift(evento);
-  if (historialBitacora.length > MAX_HISTORIAL) {
-    historialBitacora.pop();
+async function obtenerMateriales() {
+  if (!mongoConectado()) {
+    return [...materialesMemoria].sort((a, b) => a.sku.localeCompare(b.sku));
   }
-
-  io.emit('bitacora:evento', evento);
-  console.log(`[${evento.hora}] [${tipo.toUpperCase()}] ${mensaje}`);
-  return evento;
+  const docs = await Material.find().sort({ sku: 1 });
+  return docs.map(normalizarDoc);
 }
 
-function registrarLatidoESP32(req) {
-  const ipDetectada =
-    req.query.ip ||
-    req.headers['x-forwarded-for'] ||
-    req.socket.remoteAddress ||
-    'Desconocida';
-  const ipLimpia = ipDetectada
-    .toString()
-    .split(',')[0]
-    .trim()
-    .replace('::ffff:', '');
-  const rssi = req.query.rssi ? Number(req.query.rssi) : estadoESP32.rssi;
-  const rc522Ver = req.query.rc522
-    ? req.query.rc522.toString()
-    : estadoESP32.rc522;
+async function obtenerClientes() {
+  if (!mongoConectado()) {
+    return [...clientesMemoria];
+  }
+  const docs = await Cliente.find().sort({ createdAt: 1 });
+  return docs.map(normalizarDoc);
+}
 
-  const estabaDesconectado = !estadoESP32.conectado;
-  const cambioEstadoRC522 = rc522Ver && rc522Ver !== estadoESP32.rc522;
-
-  estadoESP32 = {
-    conectado: true,
-    ip: ipLimpia,
-    rssi,
-    rc522: rc522Ver || null,
-    ultimoLatido: Date.now(),
-  };
-
-  if (estabaDesconectado) {
-    emitirBitacora(
-      'exito',
-      `Módulo ESP32 conectado en línea (IP: ${ipLimpia})`
+async function obtenerVentas() {
+  if (!mongoConectado()) {
+    return [...ventasMemoria].sort(
+      (a, b) => new Date(b.fecha) - new Date(a.fecha)
     );
   }
-
-  if (cambioEstadoRC522) {
-    if (rc522Ver === '0x00' || rc522Ver === '0xFF') {
-      emitirBitacora(
-        'error',
-        `Fallo SPI con RC522 (Lectura: ${rc522Ver}). Verifica los cables en pines 21, 18, 19, 22, 23 y 3.3V.`
-      );
-    } else {
-      emitirBitacora(
-        'info',
-        `Lector RFID RC522 detectado por SPI (Versión chip: ${rc522Ver}) — Antena activa`
-      );
-    }
-  }
-
-  io.emit('esp32:estado', estadoESP32);
+  const docs = await Venta.find().sort({ fecha: -1 });
+  return docs.map(normalizarDoc);
 }
 
-setInterval(() => {
-  if (
-    estadoESP32.conectado &&
-    Date.now() - estadoESP32.ultimoLatido > TIMEOUT_ESP32_MS
-  ) {
-    estadoESP32.conectado = false;
-    io.emit('esp32:estado', estadoESP32);
-    emitirBitacora(
-      'error',
-      `Conexión perdida con el módulo ESP32 (Última IP: ${estadoESP32.ip || 'N/A'})`
+async function obtenerCortes() {
+  if (!mongoConectado()) {
+    return [...cortesMemoria].sort(
+      (a, b) => new Date(b.fecha_apertura) - new Date(a.fecha_apertura)
     );
   }
-}, 5000);
-
-// ============================================================================
-// 3. CONEXION A MONGODB Y SEMILLA DE CATALOGO
-// ============================================================================
-async function conectarBaseDeDatos() {
-  try {
-    await mongoose.connect(MONGO_URI, {
-      serverSelectionTimeoutMS: 5000,
-    });
-    console.log(`[OK] Conectado exitosamente a MongoDB en: ${MONGO_URI}`);
-
-    const totalProductos = await Producto.countDocuments();
-    if (totalProductos === 0) {
-      await Producto.insertMany(PRODUCTOS_INICIALES);
-      console.log('[SEED] 15 productos iniciales insertados en MongoDB');
-    }
-
-    const totalUsuarios = await Usuario.countDocuments();
-    if (totalUsuarios === 0) {
-      await Usuario.insertMany(
-        USUARIOS_INICIALES.map(({ nombre, uid_tarjeta, puntos_actuales }) => ({
-          nombre,
-          uid_tarjeta,
-          puntos_actuales,
-        }))
-      );
-      console.log('[SEED] Tarjetas RFID iniciales insertadas en MongoDB');
-    }
-
-    const [usuarios, catalogo] = await Promise.all([
-      obtenerUsuarios(),
-      obtenerCatalogo(),
-    ]);
-
-    io.emit('usuarios:actualizados', usuarios);
-    io.emit('catalogo:actualizado', catalogo);
-  } catch (error) {
-    console.warn(
-      '[AVISO] MongoDB no disponible aún (operando con base de datos en memoria activa):',
-      error.message
-    );
-    setTimeout(conectarBaseDeDatos, 10000);
-  }
+  const docs = await CorteCaja.find().sort({ fecha_apertura: -1 });
+  return docs.map(normalizarDoc);
 }
 
-// ============================================================================
-// 4. ENDPOINTS REST: PRODUCTOS (CRUD), USUARIOS, ESTADO Y RFID
-// ============================================================================
-
-app.get('/api/esp32/ping', (req, res) => {
-  registrarLatidoESP32(req);
-  res.json({
-    ok: true,
-    modo: estadoPOS.modo,
-    esperandoTarjeta: estadoPOS.esperandoTarjeta,
-    total: estadoPOS.total,
-  });
-});
-
-app.get('/api/catalogo', async (req, res) => {
-  try {
-    const productos = await obtenerCatalogo();
-    res.json({
-      ok: true,
-      total: productos.length,
-      productos,
-    });
-  } catch (error) {
-    res.status(500).json({ ok: false, error: 'Error al obtener el catálogo' });
-  }
-});
-
-/**
- * Genera automáticamente el siguiente código SKU secuencial fijo (ej. FER-016)
- */
-async function generarSiguienteSkuFijo() {
-  const productos = await obtenerCatalogo();
+async function generarSiguienteSku() {
+  const materiales = await obtenerMateriales();
   let maxNum = 0;
-  productos.forEach((p) => {
-    const match = (p.sku || '').match(/FER-(\d+)/i);
+  materiales.forEach((m) => {
+    const match = String(m.sku || '').match(/MAT-(\d+)/i);
     if (match) {
       const n = parseInt(match[1], 10);
       if (n > maxNum) maxNum = n;
     }
   });
-  return `FER-${String(maxNum + 1).padStart(3, '0')}`;
+  return `MAT-${String(maxNum + 1).padStart(3, '0')}`;
 }
 
-/**
- * POST /api/productos
- * Crea un nuevo producto en el catálogo con código SKU fijo autogenerado
- */
-app.post('/api/productos', async (req, res) => {
+async function generarSiguienteFolio(tipoDocumento = 'VENTA') {
+  const prefijo = tipoDocumento === 'COTIZACION' ? 'COT' : 'VTA';
+  const ventas = await obtenerVentas();
+  let maxNum = tipoDocumento === 'COTIZACION' ? 200 : 1000;
+  ventas.forEach((v) => {
+    const regex = new RegExp(`^${prefijo}-\\d{4}-(\\d+)$`, 'i');
+    const match = String(v.folio || '').match(regex);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  const anio = new Date().getFullYear();
+  return `${prefijo}-${anio}-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
+async function calcularCorteActual() {
+  const cortes = await obtenerCortes();
+  let abierto = cortes.find((c) => c.estado === 'ABIERTO');
+
+  if (!abierto) {
+    abierto = {
+      id: `corte-${Date.now()}`,
+      folio_corte: `CORTE-${new Date().getFullYear()}-${String(cortes.length + 100).padStart(4, '0')}`,
+      fecha_apertura: new Date(),
+      fecha_cierre: null,
+      cajero: 'Administrador',
+      fondo_inicial: 2500,
+      abonos_efectivo: 0,
+      estado: 'ABIERTO',
+    };
+    if (mongoConectado()) {
+      const creado = await CorteCaja.create(abierto);
+      abierto = normalizarDoc(creado);
+    } else {
+      cortesMemoria.push(abierto);
+    }
+  }
+
+  const ventas = await obtenerVentas();
+  const aperturaTs = new Date(abierto.fecha_apertura).getTime();
+
+  const ventasTurno = ventas.filter(
+    (v) =>
+      v.tipo_documento === 'VENTA' &&
+      v.estado === 'COMPLETADA' &&
+      new Date(v.fecha).getTime() >= aperturaTs
+  );
+
+  let ventasEfectivo = 0;
+  let ventasTarjeta = 0;
+  let ventasTransferencia = 0;
+  let ventasCredito = 0;
+
+  ventasTurno.forEach((v) => {
+    if (v.metodo_pago === 'EFECTIVO') ventasEfectivo += Number(v.total || 0);
+    else if (v.metodo_pago === 'TARJETA') ventasTarjeta += Number(v.total || 0);
+    else if (v.metodo_pago === 'TRANSFERENCIA')
+      ventasTransferencia += Number(v.total || 0);
+    else if (v.metodo_pago === 'CREDITO') ventasCredito += Number(v.total || 0);
+  });
+
+  const fondoInicial = Number(abierto.fondo_inicial || 0);
+  const abonosEfectivo = Number(abierto.abonos_efectivo || 0);
+  const efectivoEsperado = Number(
+    (fondoInicial + ventasEfectivo + abonosEfectivo).toFixed(2)
+  );
+  const totalTurno = Number(
+    (
+      ventasEfectivo +
+      ventasTarjeta +
+      ventasTransferencia +
+      ventasCredito
+    ).toFixed(2)
+  );
+
+  return {
+    ...abierto,
+    ventas_efectivo: Number(ventasEfectivo.toFixed(2)),
+    ventas_tarjeta: Number(ventasTarjeta.toFixed(2)),
+    ventas_transferencia: Number(ventasTransferencia.toFixed(2)),
+    ventas_credito: Number(ventasCredito.toFixed(2)),
+    abonos_efectivo: Number(abonosEfectivo.toFixed(2)),
+    efectivo_esperado: efectivoEsperado,
+    total_turno: totalTurno,
+    total_operaciones: ventasTurno.length,
+  };
+}
+
+async function calcularDashboard() {
+  const [materiales, clientes, ventas] = await Promise.all([
+    obtenerMateriales(),
+    obtenerClientes(),
+    obtenerVentas(),
+  ]);
+
+  const ahora = new Date();
+  const inicioDia = new Date(
+    ahora.getFullYear(),
+    ahora.getMonth(),
+    ahora.getDate()
+  );
+  const hace7Dias = new Date(inicioDia);
+  hace7Dias.setDate(hace7Dias.getDate() - 6);
+
+  const ventasCompletadas = ventas.filter(
+    (v) => v.tipo_documento === 'VENTA' && v.estado === 'COMPLETADA'
+  );
+  const cotizacionesPendientes = ventas.filter(
+    (v) => v.tipo_documento === 'COTIZACION' && v.estado === 'PENDIENTE'
+  );
+
+  const ventasHoy = ventasCompletadas.filter(
+    (v) => new Date(v.fecha) >= inicioDia
+  );
+  const ventas7Dias = ventasCompletadas.filter(
+    (v) => new Date(v.fecha) >= hace7Dias
+  );
+
+  const ingresosHoy = Number(
+    ventasHoy.reduce((acc, v) => acc + Number(v.total || 0), 0).toFixed(2)
+  );
+  const ingresos7Dias = Number(
+    ventas7Dias.reduce((acc, v) => acc + Number(v.total || 0), 0).toFixed(2)
+  );
+  const ticketPromedio =
+    ventasCompletadas.length > 0
+      ? Number(
+          (
+            ventasCompletadas.reduce((a, v) => a + Number(v.total || 0), 0) /
+            ventasCompletadas.length
+          ).toFixed(2)
+        )
+      : 0;
+
+  const stockBajo = materiales.filter(
+    (m) => Number(m.stock) <= Number(m.stock_minimo)
+  );
+  const valorInventario = Number(
+    materiales
+      .reduce((acc, m) => acc + Number(m.stock) * Number(m.precio_venta), 0)
+      .toFixed(2)
+  );
+  const cuentasPorCobrar = Number(
+    clientes
+      .reduce((acc, c) => acc + Number(c.saldo_pendiente || 0), 0)
+      .toFixed(2)
+  );
+
+  // Gráfica de ventas últimos 7 días
+  const diasSemana = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const serie7Dias = [];
+  for (let i = 6; i >= 0; i--) {
+    const dia = new Date(inicioDia);
+    dia.setDate(dia.getDate() - i);
+    const sigDia = new Date(dia);
+    sigDia.setDate(sigDia.getDate() + 1);
+
+    const delDia = ventasCompletadas.filter((v) => {
+      const fv = new Date(v.fecha);
+      return fv >= dia && fv < sigDia;
+    });
+
+    const totalDia = Number(
+      delDia.reduce((acc, v) => acc + Number(v.total || 0), 0).toFixed(2)
+    );
+    serie7Dias.push({
+      etiqueta: i === 0 ? 'Hoy' : diasSemana[dia.getDay()],
+      fecha: dia.toISOString().slice(0, 10),
+      total: totalDia,
+      operaciones: delDia.length,
+    });
+  }
+
+  // Desglose por categoría y top materiales
+  const mapCategorias = {};
+  const mapTopMateriales = {};
+  const mapMetodos = {
+    EFECTIVO: 0,
+    TARJETA: 0,
+    TRANSFERENCIA: 0,
+    CREDITO: 0,
+  };
+
+  ventasCompletadas.forEach((v) => {
+    if (mapMetodos[v.metodo_pago] !== undefined) {
+      mapMetodos[v.metodo_pago] = Number(
+        (mapMetodos[v.metodo_pago] + Number(v.total || 0)).toFixed(2)
+      );
+    }
+
+    (v.items || []).forEach((it) => {
+      const cat = it.categoria || 'General';
+      mapCategorias[cat] = Number(
+        ((mapCategorias[cat] || 0) + Number(it.subtotal || 0)).toFixed(2)
+      );
+
+      if (!mapTopMateriales[it.sku]) {
+        mapTopMateriales[it.sku] = {
+          sku: it.sku,
+          nombre: it.nombre,
+          unidad: it.unidad,
+          cantidad: 0,
+          ingresos: 0,
+        };
+      }
+      mapTopMateriales[it.sku].cantidad += Number(it.cantidad || 0);
+      mapTopMateriales[it.sku].ingresos = Number(
+        (
+          mapTopMateriales[it.sku].ingresos + Number(it.subtotal || 0)
+        ).toFixed(2)
+      );
+    });
+  });
+
+  const porCategoria = Object.entries(mapCategorias)
+    .map(([categoria, total]) => ({ categoria, total }))
+    .sort((a, b) => b.total - a.total);
+
+  const topMateriales = Object.values(mapTopMateriales)
+    .sort((a, b) => b.ingresos - a.ingresos)
+    .slice(0, 6);
+
+  return {
+    kpis: {
+      ingresosHoy,
+      operacionesHoy: ventasHoy.length,
+      ingresos7Dias,
+      operaciones7Dias: ventas7Dias.length,
+      ticketPromedio,
+      stockBajoCount: stockBajo.length,
+      valorInventario,
+      cuentasPorCobrar,
+      cotizacionesPendientes: cotizacionesPendientes.length,
+    },
+    serie7Dias,
+    porCategoria,
+    porMetodoPago: mapMetodos,
+    topMateriales,
+    alertasStock: stockBajo.slice(0, 8),
+  };
+}
+
+async function emitirActualizacionGlobal() {
+  const [materiales, clientes, ventas, dashboard, corteActual, cortes] =
+    await Promise.all([
+      obtenerMateriales(),
+      obtenerClientes(),
+      obtenerVentas(),
+      calcularDashboard(),
+      calcularCorteActual(),
+      obtenerCortes(),
+    ]);
+
+  io.emit('pos:sync', {
+    materiales,
+    clientes,
+    ventas,
+    dashboard,
+    corteActual,
+    historialCortes: cortes.filter((c) => c.estado === 'CERRADO'),
+  });
+}
+
+// ============================================================================
+// 3. MIDDLEWARE DE AUTENTICACION
+// ============================================================================
+function requerirAuth(req, res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+
+  if (!token || !sesionesActivas.has(token)) {
+    return res.status(401).json({
+      ok: false,
+      error: 'Sesión no válida o expirada. Inicia sesión nuevamente.',
+    });
+  }
+
+  req.usuarioActual = sesionesActivas.get(token);
+  req.tokenActual = token;
+  next();
+}
+
+// ============================================================================
+// 4. CONEXION A MONGODB Y SEMILLA INICIAL
+// ============================================================================
+async function conectarBaseDeDatos() {
   try {
-    const { nombre, categoria, precio, icono } = req.body;
+    await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 5000 });
+    console.log(`[OK] Conectado a MongoDB: ${MONGO_URI}`);
 
-    if (!nombre || precio === undefined) {
+    if ((await CuentaUsuario.countDocuments()) === 0) {
+      await CuentaUsuario.insertMany(CUENTAS_INICIALES);
+      console.log('[SEED] Cuentas de acceso creadas (admin, cajero, almacen)');
+    }
+
+    let docsMateriales = await Material.find();
+    if (docsMateriales.length === 0) {
+      docsMateriales = await Material.insertMany(MATERIALES_INICIALES);
+      console.log(
+        `[SEED] ${docsMateriales.length} materiales de construcción insertados`
+      );
+    }
+
+    let docsClientes = await Cliente.find();
+    if (docsClientes.length === 0) {
+      docsClientes = await Cliente.insertMany(
+        CLIENTES_INICIALES.map(({ id_seed, ...rest }) => rest)
+      );
+      console.log(`[SEED] ${docsClientes.length} clientes registrados`);
+    }
+
+    if ((await Venta.countDocuments()) === 0) {
+      const matNorm = docsMateriales.map(normalizarDoc);
+      const cliNorm = docsClientes.map(normalizarDoc);
+      const ventasSeed = generarVentasImaginarias(matNorm, cliNorm);
+      await Venta.insertMany(ventasSeed);
+      console.log(
+        `[SEED] ${ventasSeed.length} ventas y cotizaciones imaginarias generadas`
+      );
+    }
+
+    if ((await CorteCaja.countDocuments()) === 0) {
+      await CorteCaja.insertMany(
+        cortesMemoria.map(({ id, ...rest }) => rest)
+      );
+      console.log('[SEED] Turno de caja inicial creado');
+    }
+  } catch (error) {
+    console.warn(
+      '[AVISO] MongoDB no disponible; operando con base de datos en memoria precargada:',
+      error.message
+    );
+    setTimeout(conectarBaseDeDatos, 12000);
+  }
+}
+
+// ============================================================================
+// 5. ENDPOINTS DE AUTENTICACION (LOGIN / LOGOUT / SESION)
+// ============================================================================
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const username = String(req.body.username || '')
+      .trim()
+      .toLowerCase();
+    const password = String(req.body.password || '');
+
+    if (!username || !password) {
       return res.status(400).json({
         ok: false,
-        error: 'El nombre y el precio son obligatorios.',
+        error: 'Ingresa tu usuario y contraseña.',
       });
     }
 
-    const precioNum = Number(precio);
+    const hash = hashPassword(password);
+    let cuenta = null;
 
-    if (isNaN(precioNum) || precioNum <= 0) {
-      return res.status(400).json({
+    if (mongoConectado()) {
+      const doc = await CuentaUsuario.findOne({ username, activo: true });
+      cuenta = normalizarDoc(doc);
+    } else {
+      cuenta = cuentasMemoria.find(
+        (c) => c.username === username && c.activo
+      );
+    }
+
+    if (!cuenta || cuenta.password_hash !== hash) {
+      return res.status(401).json({
         ok: false,
-        error: 'El precio debe ser un número mayor a 0.',
+        error: 'Usuario o contraseña incorrectos.',
       });
     }
 
-    const skuFijo = await generarSiguienteSkuFijo();
-    const datosProducto = {
-      sku: skuFijo,
-      nombre: nombre.toString().trim(),
-      categoria: (categoria || 'Herramienta Manual').toString().trim(),
-      precio: precioNum,
-      icono: (icono || 'ri-tools-line').toString().trim(),
+    const token = crypto.randomBytes(24).toString('hex');
+    const sesion = {
+      id: cuenta.id,
+      username: cuenta.username,
+      nombre: cuenta.nombre,
+      rol: cuenta.rol,
+      loginAt: new Date().toISOString(),
     };
 
-    let nuevo;
-    if (mongoEstaConectado()) {
-      nuevo = await Producto.create(datosProducto);
-    } else {
-      nuevo = { id: `mem-${Date.now()}`, ...datosProducto };
-      productosMemoria.push(nuevo);
-    }
+    sesionesActivas.set(token, sesion);
 
-    const catalogo = await obtenerCatalogo();
-    io.emit('catalogo:actualizado', catalogo);
-
-    emitirBitacora(
-      'exito',
-      `Producto agregado al catálogo: [${nuevo.sku}] ${nuevo.nombre} ($${nuevo.precio.toFixed(2)})`
-    );
-
-    res.status(201).json({ ok: true, producto: nuevo, catalogo });
+    res.json({
+      ok: true,
+      token,
+      user: sesion,
+    });
   } catch (error) {
     res.status(500).json({
       ok: false,
-      error: 'Error al guardar el producto.',
+      error: 'Error al iniciar sesión.',
       detalle: error.message,
     });
   }
 });
 
-/**
- * PUT /api/productos/:id
- * Edita un producto existente (El código SKU es fijo y no se modifica)
- */
-app.put('/api/productos/:id', async (req, res) => {
+app.get('/api/auth/me', requerirAuth, (req, res) => {
+  res.json({ ok: true, user: req.usuarioActual });
+});
+
+app.post('/api/auth/logout', requerirAuth, (req, res) => {
+  sesionesActivas.delete(req.tokenActual);
+  res.json({ ok: true });
+});
+
+// ============================================================================
+// 6. ENDPOINT BOOTSTRAP Y DASHBOARD
+// ============================================================================
+app.get('/api/bootstrap', requerirAuth, async (req, res) => {
+  try {
+    const [materiales, clientes, ventas, dashboard, corteActual, cortes] =
+      await Promise.all([
+        obtenerMateriales(),
+        obtenerClientes(),
+        obtenerVentas(),
+        calcularDashboard(),
+        calcularCorteActual(),
+        obtenerCortes(),
+      ]);
+
+    res.json({
+      ok: true,
+      user: req.usuarioActual,
+      materiales,
+      clientes,
+      ventas,
+      dashboard,
+      corteActual,
+      historialCortes: cortes.filter((c) => c.estado === 'CERRADO'),
+    });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error al cargar datos del sistema.',
+      detalle: error.message,
+    });
+  }
+});
+
+app.get('/api/dashboard', requerirAuth, async (req, res) => {
+  try {
+    const dashboard = await calcularDashboard();
+    res.json({ ok: true, dashboard });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al calcular métricas.' });
+  }
+});
+
+// ============================================================================
+// 7. CRUD DE MATERIALES E INVENTARIO
+// ============================================================================
+app.get('/api/materiales', requerirAuth, async (req, res) => {
+  try {
+    const materiales = await obtenerMateriales();
+    res.json({ ok: true, materiales });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al consultar materiales.' });
+  }
+});
+
+app.post('/api/materiales', requerirAuth, async (req, res) => {
+  try {
+    const {
+      nombre,
+      categoria,
+      unidad,
+      precio_compra,
+      precio_venta,
+      stock,
+      stock_minimo,
+      proveedor,
+      icono,
+    } = req.body;
+
+    if (!nombre || !precio_venta || Number(precio_venta) <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El nombre y un precio de venta mayor a 0 son obligatorios.',
+      });
+    }
+
+    const sku = await generarSiguienteSku();
+    const datos = {
+      sku,
+      nombre: String(nombre).trim(),
+      categoria: String(categoria || 'Cementos y Morteros').trim(),
+      unidad: String(unidad || 'Pieza').trim(),
+      precio_compra: Math.max(0, Number(precio_compra) || 0),
+      precio_venta: Number(Number(precio_venta).toFixed(2)),
+      stock: Math.max(0, Number(stock) || 0),
+      stock_minimo: Math.max(0, Number(stock_minimo) || 10),
+      proveedor: String(proveedor || 'Distribuidora Nacional').trim(),
+      icono: String(icono || 'ri-building-4-line').trim(),
+    };
+
+    let creado;
+    if (mongoConectado()) {
+      creado = normalizarDoc(await Material.create(datos));
+    } else {
+      creado = { id: `mat-${Date.now()}`, ...datos };
+      materialesMemoria.push(creado);
+    }
+
+    await emitirActualizacionGlobal();
+    res.status(201).json({ ok: true, material: creado });
+  } catch (error) {
+    res.status(500).json({
+      ok: false,
+      error: 'Error al crear material.',
+      detalle: error.message,
+    });
+  }
+});
+
+app.put('/api/materiales/:id', requerirAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { nombre, categoria, precio, icono } = req.body;
+    const {
+      nombre,
+      categoria,
+      unidad,
+      precio_compra,
+      precio_venta,
+      stock,
+      stock_minimo,
+      proveedor,
+      icono,
+    } = req.body;
 
-    if (!nombre || precio === undefined) {
+    if (!nombre || !precio_venta || Number(precio_venta) <= 0) {
       return res.status(400).json({
         ok: false,
-        error: 'El nombre y el precio son obligatorios.',
+        error: 'El nombre y un precio de venta válido son obligatorios.',
       });
     }
 
-    const precioNum = Number(precio);
-
-    if (isNaN(precioNum) || precioNum <= 0) {
-      return res.status(400).json({
-        ok: false,
-        error: 'El precio debe ser un número mayor a 0.',
-      });
-    }
+    const cambios = {
+      nombre: String(nombre).trim(),
+      categoria: String(categoria || 'Cementos y Morteros').trim(),
+      unidad: String(unidad || 'Pieza').trim(),
+      precio_compra: Math.max(0, Number(precio_compra) || 0),
+      precio_venta: Number(Number(precio_venta).toFixed(2)),
+      stock: Math.max(0, Number(stock) || 0),
+      stock_minimo: Math.max(0, Number(stock_minimo) || 10),
+      proveedor: String(proveedor || 'Distribuidora Nacional').trim(),
+      icono: String(icono || 'ri-building-4-line').trim(),
+    };
 
     let actualizado = null;
-    if (mongoEstaConectado()) {
-      actualizado = await Producto.findByIdAndUpdate(
-        id,
-        {
-          nombre: nombre.toString().trim(),
-          categoria: (categoria || 'Herramienta Manual').toString().trim(),
-          precio: precioNum,
-          icono: (icono || 'ri-tools-line').toString().trim(),
-        },
-        { new: true, runValidators: true }
-      );
+    if (mongoConectado()) {
+      const doc = await Material.findByIdAndUpdate(id, cambios, {
+        new: true,
+        runValidators: true,
+      });
+      actualizado = normalizarDoc(doc);
     } else {
-      const idx = productosMemoria.findIndex((p) => String(p.id) === String(id));
+      const idx = materialesMemoria.findIndex((m) => String(m.id) === String(id));
       if (idx !== -1) {
-        productosMemoria[idx] = {
-          ...productosMemoria[idx],
-          nombre: nombre.toString().trim(),
-          categoria: (categoria || 'Herramienta Manual').toString().trim(),
-          precio: precioNum,
-          icono: (icono || 'ri-tools-line').toString().trim(),
-        };
-        actualizado = productosMemoria[idx];
+        materialesMemoria[idx] = { ...materialesMemoria[idx], ...cambios };
+        actualizado = materialesMemoria[idx];
       }
     }
 
     if (!actualizado) {
-      return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
+      return res.status(404).json({ ok: false, error: 'Material no encontrado.' });
     }
 
-    const catalogo = await obtenerCatalogo();
-    io.emit('catalogo:actualizado', catalogo);
-
-    emitirBitacora(
-      'info',
-      `Producto actualizado: [${actualizado.sku}] ${actualizado.nombre} — Nuevo precio: $${actualizado.precio.toFixed(2)}`
-    );
-
-    res.json({ ok: true, producto: actualizado, catalogo });
+    await emitirActualizacionGlobal();
+    res.json({ ok: true, material: actualizado });
   } catch (error) {
     res.status(500).json({
       ok: false,
-      error: 'Error al actualizar el producto.',
+      error: 'Error al actualizar material.',
       detalle: error.message,
     });
   }
 });
 
-/**
- * DELETE /api/productos/:id
- * Elimina un producto del catálogo
- */
-app.delete('/api/productos/:id', async (req, res) => {
+app.post('/api/materiales/:id/stock', requerirAuth, async (req, res) => {
   try {
-    let eliminado = null;
-    if (mongoEstaConectado()) {
-      eliminado = await Producto.findByIdAndDelete(req.params.id);
-    } else {
-      const idx = productosMemoria.findIndex(
-        (p) => String(p.id) === String(req.params.id)
-      );
-      if (idx !== -1) {
-        eliminado = productosMemoria.splice(idx, 1)[0];
+    const { id } = req.params;
+    const cantidad = Number(req.body.cantidad || 0);
+    const tipo = req.body.tipo === 'AJUSTE' ? 'AJUSTE' : 'ENTRADA';
+
+    if (isNaN(cantidad) || (tipo === 'ENTRADA' && cantidad <= 0)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Ingresa una cantidad válida.',
+      });
+    }
+
+    let actualizado = null;
+    if (mongoConectado()) {
+      const doc = await Material.findById(id);
+      if (doc) {
+        doc.stock =
+          tipo === 'ENTRADA'
+            ? Number((doc.stock + cantidad).toFixed(2))
+            : Math.max(0, Number(cantidad.toFixed(2)));
+        await doc.save();
+        actualizado = normalizarDoc(doc);
       }
+    } else {
+      const idx = materialesMemoria.findIndex((m) => String(m.id) === String(id));
+      if (idx !== -1) {
+        materialesMemoria[idx].stock =
+          tipo === 'ENTRADA'
+            ? Number((materialesMemoria[idx].stock + cantidad).toFixed(2))
+            : Math.max(0, Number(cantidad.toFixed(2)));
+        actualizado = materialesMemoria[idx];
+      }
+    }
+
+    if (!actualizado) {
+      return res.status(404).json({ ok: false, error: 'Material no encontrado.' });
+    }
+
+    await emitirActualizacionGlobal();
+    res.json({ ok: true, material: actualizado });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al ajustar stock.' });
+  }
+});
+
+app.delete('/api/materiales/:id', requerirAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    let eliminado = null;
+
+    if (mongoConectado()) {
+      eliminado = normalizarDoc(await Material.findByIdAndDelete(id));
+    } else {
+      const idx = materialesMemoria.findIndex((m) => String(m.id) === String(id));
+      if (idx !== -1) eliminado = materialesMemoria.splice(idx, 1)[0];
     }
 
     if (!eliminado) {
-      return res.status(404).json({ ok: false, error: 'Producto no encontrado.' });
+      return res.status(404).json({ ok: false, error: 'Material no encontrado.' });
     }
 
-    const catalogo = await obtenerCatalogo();
-    io.emit('catalogo:actualizado', catalogo);
-
-    emitirBitacora(
-      'info',
-      `Producto eliminado del catálogo: [${eliminado.sku}] ${eliminado.nombre}`
-    );
-
-    res.json({ ok: true, catalogo });
+    await emitirActualizacionGlobal();
+    res.json({ ok: true });
   } catch (error) {
-    res.status(500).json({ ok: false, error: 'Error al eliminar producto.' });
+    res.status(500).json({ ok: false, error: 'Error al eliminar material.' });
   }
 });
 
-app.get('/api/usuarios', async (req, res) => {
+// ============================================================================
+// 8. CLIENTES Y CUENTAS POR COBRAR (CREDITO Y ABONOS)
+// ============================================================================
+app.get('/api/clientes', requerirAuth, async (req, res) => {
   try {
-    const usuarios = await obtenerUsuarios();
-    res.json({ ok: true, usuarios });
+    const clientes = await obtenerClientes();
+    res.json({ ok: true, clientes });
   } catch (error) {
-    res.status(500).json({ ok: false, error: 'Error al consultar usuarios' });
+    res.status(500).json({ ok: false, error: 'Error al consultar clientes.' });
   }
 });
 
-app.post('/api/usuarios', async (req, res) => {
+app.post('/api/clientes', requerirAuth, async (req, res) => {
   try {
-    const { nombre, uid_tarjeta, puntos_actuales = 0 } = req.body;
-
-    if (!nombre || !uid_tarjeta) {
+    const { nombre, tipo, rfc, telefono, direccion, limite_credito } = req.body;
+    if (!nombre || !String(nombre).trim()) {
       return res.status(400).json({
         ok: false,
-        error: 'El nombre y el UID de la tarjeta son obligatorios.',
+        error: 'El nombre o razón social del cliente es obligatorio.',
       });
     }
 
-    const uidNormalizado = uid_tarjeta.toString().trim().toUpperCase();
-    const existente = await buscarUsuarioPorUid(uidNormalizado);
+    const datos = {
+      nombre: String(nombre).trim(),
+      tipo: tipo || 'Constructor',
+      rfc: String(rfc || 'XAXX010101000')
+        .trim()
+        .toUpperCase(),
+      telefono: String(telefono || '').trim(),
+      direccion: String(direccion || '').trim(),
+      limite_credito: Math.max(0, Number(limite_credito) || 0),
+      saldo_pendiente: 0,
+    };
 
-    if (existente) {
-      return res.status(409).json({
-        ok: false,
-        error: `El UID ${uidNormalizado} ya pertenece a ${existente.nombre}.`,
-      });
+    let creado;
+    if (mongoConectado()) {
+      creado = normalizarDoc(await Cliente.create(datos));
+    } else {
+      creado = { id: `cli-${Date.now()}`, ...datos };
+      clientesMemoria.push(creado);
     }
 
-    const nuevoUsuario = await crearNuevoUsuario({
-      nombre: nombre.trim(),
-      uid_tarjeta: uidNormalizado,
-      puntos_actuales: Math.max(0, Number(puntos_actuales) || 0),
-    });
-
-    const usuarios = await obtenerUsuarios();
-    io.emit('usuarios:actualizados', usuarios);
-
-    emitirBitacora(
-      'exito',
-      `Nueva tarjeta registrada: ${nuevoUsuario.nombre} (UID: ${nuevoUsuario.uid_tarjeta}) con ${nuevoUsuario.puntos_actuales} pts`
-    );
-
-    res.status(201).json({ ok: true, usuario: nuevoUsuario });
+    await emitirActualizacionGlobal();
+    res.status(201).json({ ok: true, cliente: creado });
   } catch (error) {
-    res.status(500).json({
-      ok: false,
-      error: 'Error interno al registrar el usuario.',
-      detalle: error.message,
-    });
+    res.status(500).json({ ok: false, error: 'Error al registrar cliente.' });
   }
 });
 
-app.post('/api/estado', (req, res) => {
-  const { modo, total, cancelada } = req.body;
-  const modosValidos = ['IDLE', 'ACUMULAR', 'PAGAR'];
-
-  if (!modosValidos.includes(modo)) {
-    return res.status(400).json({ ok: false, error: 'Modo de operación inválido' });
-  }
-
-  const montoTotal = Math.max(0, Number(total) || 0);
-
-  if (modo !== 'IDLE' && montoTotal <= 0) {
-    return res.status(400).json({
-      ok: false,
-      error: 'Selecciona al menos un producto antes de iniciar la operación.',
-    });
-  }
-
-  estadoPOS = {
-    modo,
-    total: montoTotal,
-    esperandoTarjeta: modo !== 'IDLE',
-    ultimaActualizacion: new Date().toISOString(),
-  };
-
-  io.emit('pos:estado', estadoPOS);
-
-  if (modo === 'ACUMULAR') {
-    const puntosCalculados = Number((montoTotal * 0.15).toFixed(2));
-    emitirBitacora(
-      'info',
-      `Esperando tarjeta RFID para ACUMULAR +${puntosCalculados} pts (15% de compra por $${montoTotal.toFixed(2)})`
-    );
-  } else if (modo === 'PAGAR') {
-    emitirBitacora(
-      'info',
-      `Esperando tarjeta RFID para PAGAR CON PUNTOS (${montoTotal.toFixed(2)} pts requeridos)`
-    );
-  } else if (cancelada) {
-    emitirBitacora('error', 'Compra cancelada en caja — Orden anulada y lector RFID en reposo.');
-  } else {
-    emitirBitacora('info', 'Operación cancelada. Lector RFID en modo reposo.');
-  }
-
-  res.json({ ok: true, estado: estadoPOS });
-});
-
-/**
- * POST /api/cobro-general
- * Registra una venta directa a Cliente en General (sin tarjeta RFID).
- * Los puntos del 15% se pierden / no se acumulan a ninguna cuenta.
- * Calcula automáticamente el cambio a devolver según el efectivo recibido.
- */
-app.post('/api/cobro-general', (req, res) => {
-  const montoTotal = Number(Math.max(0, Number(req.body.total) || 0).toFixed(2));
-  const efectivoRecibido =
-    req.body.efectivo_recibido !== undefined
-      ? Number(Number(req.body.efectivo_recibido).toFixed(2))
-      : montoTotal;
-
-  if (montoTotal <= 0) {
-    return res.status(400).json({
-      ok: false,
-      error: 'Selecciona al menos un producto antes de realizar el cobro.',
-    });
-  }
-
-  if (efectivoRecibido < montoTotal) {
-    return res.status(400).json({
-      ok: false,
-      error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al total ($${montoTotal.toFixed(2)}).`,
-    });
-  }
-
-  const cambioEntregado = Number((efectivoRecibido - montoTotal).toFixed(2));
-  const puntosPerdidos = Number((montoTotal * 0.15).toFixed(2));
-
-  estadoPOS = {
-    modo: 'IDLE',
-    total: 0,
-    esperandoTarjeta: false,
-    ultimaActualizacion: new Date().toISOString(),
-  };
-
-  const respuestaCobroGeneral = {
-    ok: true,
-    status: 'COBRO_CLIENTE_GENERAL',
-    accion: 'GENERAL',
-    hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
-    usuario: {
-      nombre: 'Cliente en General',
-      uid_tarjeta: 'SIN TARJETA',
-      saldo_anterior: 0,
-      puntos_perdidos: puntosPerdidos,
-      puntos_actuales: 0,
-    },
-    compra: {
-      total: montoTotal,
-      faltante_efectivo: montoTotal,
-      efectivo_recibido: efectivoRecibido,
-      cambio_entregado: cambioEntregado,
-    },
-  };
-
-  io.emit('pos:estado', estadoPOS);
-  io.emit('pos:transaccion_exitosa', respuestaCobroGeneral);
-
-  emitirBitacora(
-    'exito',
-    `Venta a Cliente en General por $${montoTotal.toFixed(2)} (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)} | ${puntosPerdidos} pts perdidos)`
-  );
-
-  res.json(respuestaCobroGeneral);
-});
-
-/**
- * POST /api/finalizar-compra
- * Confirma y ejecuta cualquier operación con tarjeta RFID (ACUMULAR, PAGO_MIXTO o PAGAR_PUNTOS_TOTAL)
- * después de verificar el efectivo recibido y calcular el cambio en la ventana de caja.
- */
-app.post('/api/finalizar-compra', async (req, res) => {
+app.post('/api/clientes/:id/abono', requerirAuth, async (req, res) => {
   try {
-    const { tipo_checkout, uid_tarjeta, total_compra, efectivo_recibido } = req.body;
+    const { id } = req.params;
+    const monto = Number(Number(req.body.monto || 0).toFixed(2));
+    const metodo = req.body.metodo_pago || 'EFECTIVO';
 
-    if (!uid_tarjeta) {
-      return res.status(400).json({ ok: false, error: 'UID de tarjeta requerido.' });
+    if (isNaN(monto) || monto <= 0) {
+      return res.status(400).json({
+        ok: false,
+        error: 'El monto del abono debe ser mayor a $0.00.',
+      });
     }
 
-    const uid = uid_tarjeta.toString().trim().toUpperCase();
-    const usuario = await buscarUsuarioPorUid(uid);
-
-    if (!usuario) {
-      return res.status(404).json({ ok: false, error: 'Tarjeta no encontrada.' });
-    }
-
-    const totalCompra = Number(Number(total_compra || 0).toFixed(2));
-    const saldoAnterior = Number(Number(usuario.puntos_actuales || 0).toFixed(2));
-    const efectivoRecibido = Number(Number(efectivo_recibido || 0).toFixed(2));
-
-    // CASO A: ACUMULAR PUNTOS (El cliente paga el total en efectivo y gana 15% en puntos)
-    if (tipo_checkout === 'ACUMULAR') {
-      if (efectivoRecibido < totalCompra) {
+    let clienteActualizado = null;
+    if (mongoConectado()) {
+      const doc = await Cliente.findById(id);
+      if (!doc) {
+        return res.status(404).json({ ok: false, error: 'Cliente no encontrado.' });
+      }
+      if (monto > doc.saldo_pendiente) {
         return res.status(400).json({
           ok: false,
-          error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al total ($${totalCompra.toFixed(2)}).`,
+          error: `El abono ($${monto.toFixed(2)}) excede el saldo pendiente ($${doc.saldo_pendiente.toFixed(2)}).`,
+        });
+      }
+      doc.saldo_pendiente = Number((doc.saldo_pendiente - monto).toFixed(2));
+      await doc.save();
+      clienteActualizado = normalizarDoc(doc);
+
+      if (metodo === 'EFECTIVO') {
+        const corteAbierto = await CorteCaja.findOne({ estado: 'ABIERTO' });
+        if (corteAbierto) {
+          corteAbierto.abonos_efectivo = Number(
+            ((corteAbierto.abonos_efectivo || 0) + monto).toFixed(2)
+          );
+          await corteAbierto.save();
+        }
+      }
+    } else {
+      const idx = clientesMemoria.findIndex((c) => String(c.id) === String(id));
+      if (idx === -1) {
+        return res.status(404).json({ ok: false, error: 'Cliente no encontrado.' });
+      }
+      if (monto > clientesMemoria[idx].saldo_pendiente) {
+        return res.status(400).json({
+          ok: false,
+          error: `El abono ($${monto.toFixed(2)}) excede el saldo pendiente ($${clientesMemoria[idx].saldo_pendiente.toFixed(2)}).`,
+        });
+      }
+      clientesMemoria[idx].saldo_pendiente = Number(
+        (clientesMemoria[idx].saldo_pendiente - monto).toFixed(2)
+      );
+      clienteActualizado = clientesMemoria[idx];
+
+      if (metodo === 'EFECTIVO') {
+        const corteAbierto = cortesMemoria.find((c) => c.estado === 'ABIERTO');
+        if (corteAbierto) {
+          corteAbierto.abonos_efectivo = Number(
+            ((corteAbierto.abonos_efectivo || 0) + monto).toFixed(2)
+          );
+        }
+      }
+    }
+
+    await emitirActualizacionGlobal();
+    res.json({ ok: true, cliente: clienteActualizado });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al registrar abono.' });
+  }
+});
+
+// ============================================================================
+// 9. VENTAS, COTIZACIONES, CANCELACIONES Y CONVERSIONES
+// ============================================================================
+app.get('/api/ventas', requerirAuth, async (req, res) => {
+  try {
+    const ventas = await obtenerVentas();
+    res.json({ ok: true, ventas });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al consultar ventas.' });
+  }
+});
+
+app.post('/api/ventas', requerirAuth, async (req, res) => {
+  try {
+    const {
+      tipo_documento = 'VENTA',
+      cliente_id,
+      items = [],
+      descuento_pct = 0,
+      iva_aplicado = true,
+      flete_monto = 0,
+      metodo_pago = 'EFECTIVO',
+      efectivo_recibido = 0,
+      tipo_entrega = 'MOSTRADOR',
+      direccion_entrega = '',
+      notas = '',
+    } = req.body;
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Agrega al menos un material a la orden.',
+      });
+    }
+
+    const materiales = await obtenerMateriales();
+    const clientes = await obtenerClientes();
+    const cliente =
+      clientes.find((c) => String(c.id) === String(cliente_id)) || clientes[0];
+
+    const itemsProcesados = [];
+    for (const rawItem of items) {
+      const mat = materiales.find(
+        (m) =>
+          String(m.id) === String(rawItem.material_id) ||
+          m.sku === rawItem.sku
+      );
+      if (!mat) {
+        return res.status(400).json({
+          ok: false,
+          error: `Material no encontrado en inventario (${rawItem.sku || rawItem.material_id}).`,
         });
       }
 
-      const cambioEntregado = Number((efectivoRecibido - totalCompra).toFixed(2));
-      const puntosGanados = Number((totalCompra * 0.15).toFixed(2));
-      const nuevoSaldo = Number((saldoAnterior + puntosGanados).toFixed(2));
+      const cantidad = Number(rawItem.cantidad || 0);
+      if (cantidad <= 0) {
+        return res.status(400).json({
+          ok: false,
+          error: `Cantidad inválida para ${mat.nombre}.`,
+        });
+      }
 
-      await actualizarPuntosUsuario(usuario, nuevoSaldo);
+      if (tipo_documento === 'VENTA' && cantidad > Number(mat.stock)) {
+        return res.status(400).json({
+          ok: false,
+          error: `Stock insuficiente para "${mat.nombre}" (Disponible: ${mat.stock} ${mat.unidad}).`,
+        });
+      }
 
-      estadoPOS = {
-        modo: 'IDLE',
-        total: 0,
-        esperandoTarjeta: false,
-        ultimaActualizacion: new Date().toISOString(),
-      };
-
-      const respuestaAcumular = {
-        ok: true,
-        status: 'PUNTOS_ACUMULADOS',
-        accion: 'ACUMULAR',
-        hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
-        usuario: {
-          nombre: usuario.nombre,
-          uid_tarjeta: usuario.uid_tarjeta,
-          saldo_anterior: saldoAnterior,
-          puntos_ganados: puntosGanados,
-          puntos_actuales: nuevoSaldo,
-        },
-        compra: {
-          total: totalCompra,
-          faltante_efectivo: totalCompra,
-          efectivo_recibido: efectivoRecibido,
-          cambio_entregado: cambioEntregado,
-          porcentaje_lealtad: '15%',
-        },
-      };
-
-      const usuariosActualizados = await obtenerUsuarios();
-      io.emit('usuarios:actualizados', usuariosActualizados);
-      io.emit('pos:estado', estadoPOS);
-      io.emit('pos:transaccion_exitosa', respuestaAcumular);
-
-      emitirBitacora(
-        'exito',
-        `${usuario.nombre} acumuló +${puntosGanados.toFixed(2)} pts | Compra: $${totalCompra.toFixed(2)} (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)} | Saldo: ${nuevoSaldo.toFixed(2)} pts)`
-      );
-
-      return res.json(respuestaAcumular);
-    }
-
-    // CASO B: PAGAR CON PUNTOS (Cubierto 100% con puntos o Pago Mixto Puntos + Efectivo)
-    const puntosUsados = Number(Math.min(saldoAnterior, totalCompra).toFixed(2));
-    const faltanteEfectivo = Number(Math.max(0, totalCompra - puntosUsados).toFixed(2));
-
-    if (efectivoRecibido < faltanteEfectivo) {
-      return res.status(400).json({
-        ok: false,
-        error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al faltante ($${faltanteEfectivo.toFixed(2)}).`,
+      itemsProcesados.push({
+        material_id: String(mat.id),
+        sku: mat.sku,
+        nombre: mat.nombre,
+        categoria: mat.categoria,
+        unidad: mat.unidad,
+        cantidad,
+        precio_unitario: Number(mat.precio_venta),
+        subtotal: Number((Number(mat.precio_venta) * cantidad).toFixed(2)),
       });
     }
 
-    const cambioEntregado = Number((efectivoRecibido - faltanteEfectivo).toFixed(2));
-    const nuevoSaldo = Number(Math.max(0, saldoAnterior - puntosUsados).toFixed(2));
+    const subtotal = Number(
+      itemsProcesados.reduce((acc, it) => acc + it.subtotal, 0).toFixed(2)
+    );
+    const descPct = Math.min(50, Math.max(0, Number(descuento_pct) || 0));
+    const descuento_monto = Number(((subtotal * descPct) / 100).toFixed(2));
+    const base = Number((subtotal - descuento_monto).toFixed(2));
+    const iva_monto = iva_aplicado ? Number((base * 0.16).toFixed(2)) : 0;
+    const flete =
+      tipo_entrega === 'ENTREGA_OBRA'
+        ? Math.max(0, Number(flete_monto) || 0)
+        : 0;
+    const total = Number((base + iva_monto + flete).toFixed(2));
 
-    await actualizarPuntosUsuario(usuario, nuevoSaldo);
+    let efecRecibido = 0;
+    let cambio = 0;
 
-    estadoPOS = {
-      modo: 'IDLE',
-      total: 0,
-      esperandoTarjeta: false,
-      ultimaActualizacion: new Date().toISOString(),
-    };
-
-    const esMixto = faltanteEfectivo > 0;
-    const respuestaPago = {
-      ok: true,
-      status: esMixto ? 'PAGO_MIXTO_APROBADO' : 'PAGO_APROBADO',
-      accion: esMixto ? 'PAGO_MIXTO' : 'PAGAR',
-      hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
-      usuario: {
-        nombre: usuario.nombre,
-        uid_tarjeta: usuario.uid_tarjeta,
-        saldo_anterior: saldoAnterior,
-        puntos_descontados: puntosUsados,
-        puntos_actuales: nuevoSaldo,
-      },
-      compra: {
-        total: totalCompra,
-        faltante_efectivo: faltanteEfectivo,
-        efectivo_recibido: efectivoRecibido,
-        cambio_entregado: cambioEntregado,
-      },
-    };
-
-    const usuariosActualizados = await obtenerUsuarios();
-    io.emit('usuarios:actualizados', usuariosActualizados);
-    io.emit('pos:estado', estadoPOS);
-    io.emit('pos:transaccion_exitosa', respuestaPago);
-
-    if (esMixto) {
-      emitirBitacora(
-        'exito',
-        `Pago mixto de ${usuario.nombre}: -${puntosUsados.toFixed(2)} pts + $${faltanteEfectivo.toFixed(2)} en efectivo (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)})`
-      );
-    } else {
-      emitirBitacora(
-        'exito',
-        `${usuario.nombre} pagó -${puntosUsados.toFixed(2)} pts con tarjeta RFID (Saldo restante: ${nuevoSaldo.toFixed(2)} pts)`
-      );
+    if (tipo_documento === 'VENTA') {
+      if (metodo_pago === 'EFECTIVO') {
+        efecRecibido = Number(Number(efectivo_recibido || 0).toFixed(2));
+        if (efecRecibido < total) {
+          return res.status(400).json({
+            ok: false,
+            error: `El efectivo recibido ($${efecRecibido.toFixed(2)}) es menor al total ($${total.toFixed(2)}).`,
+          });
+        }
+        cambio = Number((efecRecibido - total).toFixed(2));
+      } else if (metodo_pago === 'CREDITO') {
+        const disponible = Number(
+          (
+            Number(cliente.limite_credito || 0) -
+            Number(cliente.saldo_pendiente || 0)
+          ).toFixed(2)
+        );
+        if (Number(cliente.limite_credito || 0) <= 0) {
+          return res.status(400).json({
+            ok: false,
+            error: `El cliente "${cliente.nombre}" no cuenta con línea de crédito autorizada.`,
+          });
+        }
+        if (total > disponible) {
+          return res.status(400).json({
+            ok: false,
+            error: `Crédito disponible insuficiente ($${disponible.toFixed(2)}) para cubrir $${total.toFixed(2)}.`,
+          });
+        }
+      }
     }
 
-    return res.json(respuestaPago);
+    const folio = await generarSiguienteFolio(tipo_documento);
+    const nuevaVentaDatos = {
+      folio,
+      fecha: new Date(),
+      tipo_documento,
+      estado: tipo_documento === 'COTIZACION' ? 'PENDIENTE' : 'COMPLETADA',
+      cliente_id: String(cliente.id),
+      cliente_nombre: cliente.nombre,
+      cajero_nombre: req.usuarioActual.nombre,
+      items: itemsProcesados,
+      subtotal,
+      descuento_pct: descPct,
+      descuento_monto,
+      iva_aplicado: Boolean(iva_aplicado),
+      iva_monto,
+      flete_monto: flete,
+      total,
+      metodo_pago:
+        tipo_documento === 'COTIZACION' ? 'COTIZACION' : metodo_pago,
+      efectivo_recibido: efecRecibido,
+      cambio,
+      tipo_entrega,
+      direccion_entrega:
+        tipo_entrega === 'ENTREGA_OBRA'
+          ? String(direccion_entrega || cliente.direccion || '').trim()
+          : '',
+      notas: String(notas || '').trim(),
+    };
+
+    // Descontar inventario y actualizar crédito si es VENTA
+    if (tipo_documento === 'VENTA') {
+      if (mongoConectado()) {
+        for (const it of itemsProcesados) {
+          await Material.findByIdAndUpdate(it.material_id, {
+            $inc: { stock: -it.cantidad },
+          });
+        }
+        if (metodo_pago === 'CREDITO') {
+          await Cliente.findByIdAndUpdate(cliente.id, {
+            $inc: { saldo_pendiente: total },
+          });
+        }
+      } else {
+        itemsProcesados.forEach((it) => {
+          const mat = materialesMemoria.find(
+            (m) => String(m.id) === String(it.material_id)
+          );
+          if (mat) {
+            mat.stock = Number(Math.max(0, mat.stock - it.cantidad).toFixed(2));
+          }
+        });
+        if (metodo_pago === 'CREDITO') {
+          const cli = clientesMemoria.find(
+            (c) => String(c.id) === String(cliente.id)
+          );
+          if (cli) {
+            cli.saldo_pendiente = Number(
+              (cli.saldo_pendiente + total).toFixed(2)
+            );
+          }
+        }
+      }
+    }
+
+    let ventaGuardada;
+    if (mongoConectado()) {
+      ventaGuardada = normalizarDoc(await Venta.create(nuevaVentaDatos));
+    } else {
+      ventaGuardada = { id: `vta-${Date.now()}`, ...nuevaVentaDatos };
+      ventasMemoria.unshift(ventaGuardada);
+    }
+
+    await emitirActualizacionGlobal();
+    res.status(201).json({ ok: true, venta: ventaGuardada });
   } catch (error) {
     res.status(500).json({
       ok: false,
-      error: 'Error al finalizar la compra.',
+      error: 'Error al registrar la operación.',
       detalle: error.message,
     });
   }
 });
 
-/**
- * POST /api/pago-mixto
- * Completa una compra cuando el saldo de puntos RFID no alcanza para el total,
- * descontando los puntos disponibles y cubriendo el faltante en efectivo (con cálculo de cambio).
- */
-app.post('/api/pago-mixto', async (req, res) => {
+app.post('/api/ventas/:id/cancelar', requerirAuth, async (req, res) => {
   try {
-    const { uid_tarjeta, total_compra, efectivo_recibido } = req.body;
+    const { id } = req.params;
+    let venta = null;
 
-    if (!uid_tarjeta) {
-      return res.status(400).json({ ok: false, error: 'UID de tarjeta requerido.' });
+    if (mongoConectado()) {
+      const doc = await Venta.findById(id);
+      if (!doc) {
+        return res.status(404).json({ ok: false, error: 'Venta no encontrada.' });
+      }
+      if (doc.estado === 'CANCELADA') {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'Esta operación ya fue cancelada.' });
+      }
+      const eraVentaCompletada =
+        doc.tipo_documento === 'VENTA' && doc.estado === 'COMPLETADA';
+
+      doc.estado = 'CANCELADA';
+      doc.notas =
+        (doc.notas ? `${doc.notas} | ` : '') +
+        `Cancelada por ${req.usuarioActual.nombre}`;
+      await doc.save();
+
+      if (eraVentaCompletada) {
+        for (const it of doc.items) {
+          await Material.findByIdAndUpdate(it.material_id, {
+            $inc: { stock: it.cantidad },
+          });
+        }
+        if (doc.metodo_pago === 'CREDITO') {
+          const cli = await Cliente.findById(doc.cliente_id);
+          if (cli) {
+            cli.saldo_pendiente = Math.max(
+              0,
+              Number((cli.saldo_pendiente - doc.total).toFixed(2))
+            );
+            await cli.save();
+          }
+        }
+      }
+      venta = normalizarDoc(doc);
+    } else {
+      const idx = ventasMemoria.findIndex((v) => String(v.id) === String(id));
+      if (idx === -1) {
+        return res.status(404).json({ ok: false, error: 'Venta no encontrada.' });
+      }
+      if (ventasMemoria[idx].estado === 'CANCELADA') {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'Esta operación ya fue cancelada.' });
+      }
+      const eraVentaCompletada =
+        ventasMemoria[idx].tipo_documento === 'VENTA' &&
+        ventasMemoria[idx].estado === 'COMPLETADA';
+
+      ventasMemoria[idx].estado = 'CANCELADA';
+      ventasMemoria[idx].notas =
+        (ventasMemoria[idx].notas ? `${ventasMemoria[idx].notas} | ` : '') +
+        `Cancelada por ${req.usuarioActual.nombre}`;
+
+      if (eraVentaCompletada) {
+        ventasMemoria[idx].items.forEach((it) => {
+          const mat = materialesMemoria.find(
+            (m) => String(m.id) === String(it.material_id) || m.sku === it.sku
+          );
+          if (mat) mat.stock = Number((mat.stock + it.cantidad).toFixed(2));
+        });
+        if (ventasMemoria[idx].metodo_pago === 'CREDITO') {
+          const cli = clientesMemoria.find(
+            (c) => String(c.id) === String(ventasMemoria[idx].cliente_id)
+          );
+          if (cli) {
+            cli.saldo_pendiente = Math.max(
+              0,
+              Number((cli.saldo_pendiente - ventasMemoria[idx].total).toFixed(2))
+            );
+          }
+        }
+      }
+      venta = ventasMemoria[idx];
     }
 
-    const uid = uid_tarjeta.toString().trim().toUpperCase();
-    const usuario = await buscarUsuarioPorUid(uid);
+    await emitirActualizacionGlobal();
+    res.json({ ok: true, venta });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al cancelar operación.' });
+  }
+});
 
-    if (!usuario) {
-      return res.status(404).json({ ok: false, error: 'Tarjeta no encontrada.' });
-    }
+app.post('/api/ventas/:id/convertir', requerirAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { metodo_pago = 'EFECTIVO', efectivo_recibido = 0 } = req.body;
 
-    const totalCompra = Number(Number(total_compra || 0).toFixed(2));
-    const puntosUsados = Number(Number(usuario.puntos_actuales || 0).toFixed(2));
-    const faltanteEfectivo = Number(Math.max(0, totalCompra - puntosUsados).toFixed(2));
-    const efectivoRecibido = Number(Number(efectivo_recibido || 0).toFixed(2));
+    const ventas = await obtenerVentas();
+    const cot = ventas.find((v) => String(v.id) === String(id));
 
-    if (efectivoRecibido < faltanteEfectivo) {
+    if (!cot || cot.tipo_documento !== 'COTIZACION' || cot.estado !== 'PENDIENTE') {
       return res.status(400).json({
         ok: false,
-        error: `El efectivo recibido ($${efectivoRecibido.toFixed(2)}) es menor al faltante ($${faltanteEfectivo.toFixed(2)}).`,
+        error: 'Cotización no válida o ya procesada.',
       });
     }
 
-    const cambioEntregado = Number((efectivoRecibido - faltanteEfectivo).toFixed(2));
+    const total = Number(cot.total);
+    let efecRecibido = 0;
+    let cambio = 0;
+    if (metodo_pago === 'EFECTIVO') {
+      efecRecibido = Number(Number(efectivo_recibido || total).toFixed(2));
+      if (efecRecibido < total) {
+        return res.status(400).json({
+          ok: false,
+          error: 'El efectivo recibido es menor al total de la cotización.',
+        });
+      }
+      cambio = Number((efecRecibido - total).toFixed(2));
+    }
 
-    // Descontar todos los puntos disponibles de la tarjeta (queda en 0.00 PTS)
-    await actualizarPuntosUsuario(usuario, 0);
+    const nuevoFolio = await generarSiguienteFolio('VENTA');
 
-    estadoPOS = {
-      modo: 'IDLE',
-      total: 0,
-      esperandoTarjeta: false,
-      ultimaActualizacion: new Date().toISOString(),
-    };
+    if (mongoConectado()) {
+      for (const it of cot.items) {
+        const mat = await Material.findById(it.material_id);
+        if (mat && mat.stock < it.cantidad) {
+          return res.status(400).json({
+            ok: false,
+            error: `Stock insuficiente para ${mat.nombre}.`,
+          });
+        }
+      }
+      for (const it of cot.items) {
+        await Material.findByIdAndUpdate(it.material_id, {
+          $inc: { stock: -it.cantidad },
+        });
+      }
+      if (metodo_pago === 'CREDITO') {
+        await Cliente.findByIdAndUpdate(cot.cliente_id, {
+          $inc: { saldo_pendiente: total },
+        });
+      }
+      const actualizada = await Venta.findByIdAndUpdate(
+        id,
+        {
+          folio: nuevoFolio,
+          fecha: new Date(),
+          tipo_documento: 'VENTA',
+          estado: 'COMPLETADA',
+          metodo_pago,
+          efectivo_recibido: efecRecibido,
+          cambio,
+          cajero_nombre: req.usuarioActual.nombre,
+        },
+        { new: true }
+      );
+      await emitirActualizacionGlobal();
+      return res.json({ ok: true, venta: normalizarDoc(actualizada) });
+    } else {
+      for (const it of cot.items) {
+        const mat = materialesMemoria.find(
+          (m) => String(m.id) === String(it.material_id) || m.sku === it.sku
+        );
+        if (mat && mat.stock < it.cantidad) {
+          return res.status(400).json({
+            ok: false,
+            error: `Stock insuficiente para ${mat.nombre}.`,
+          });
+        }
+      }
+      cot.items.forEach((it) => {
+        const mat = materialesMemoria.find(
+          (m) => String(m.id) === String(it.material_id) || m.sku === it.sku
+        );
+        if (mat) mat.stock = Number((mat.stock - it.cantidad).toFixed(2));
+      });
+      if (metodo_pago === 'CREDITO') {
+        const cli = clientesMemoria.find(
+          (c) => String(c.id) === String(cot.cliente_id)
+        );
+        if (cli) cli.saldo_pendiente = Number((cli.saldo_pendiente + total).toFixed(2));
+      }
+      const idx = ventasMemoria.findIndex((v) => String(v.id) === String(id));
+      ventasMemoria[idx] = {
+        ...ventasMemoria[idx],
+        folio: nuevoFolio,
+        fecha: new Date(),
+        tipo_documento: 'VENTA',
+        estado: 'COMPLETADA',
+        metodo_pago,
+        efectivo_recibido: efecRecibido,
+        cambio,
+        cajero_nombre: req.usuarioActual.nombre,
+      };
+      await emitirActualizacionGlobal();
+      return res.json({ ok: true, venta: ventasMemoria[idx] });
+    }
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al convertir cotización.' });
+  }
+});
 
-    const respuestaPagoMixto = {
+// ============================================================================
+// 10. CORTE DE CAJA (TURNO ACTIVO Y CIERRE)
+// ============================================================================
+app.get('/api/corte/actual', requerirAuth, async (req, res) => {
+  try {
+    const [corteActual, cortes] = await Promise.all([
+      calcularCorteActual(),
+      obtenerCortes(),
+    ]);
+    res.json({
       ok: true,
-      status: 'PAGO_MIXTO_APROBADO',
-      accion: 'PAGO_MIXTO',
-      hora: new Date().toLocaleTimeString('es-MX', { hour12: false }),
-      usuario: {
-        nombre: usuario.nombre,
-        uid_tarjeta: usuario.uid_tarjeta,
-        saldo_anterior: puntosUsados,
-        puntos_descontados: puntosUsados,
-        puntos_actuales: 0,
-      },
-      compra: {
-        total: totalCompra,
-        faltante_efectivo: faltanteEfectivo,
-        efectivo_recibido: efectivoRecibido,
-        cambio_entregado: cambioEntregado,
-      },
-    };
+      corteActual,
+      historialCortes: cortes.filter((c) => c.estado === 'CERRADO'),
+    });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: 'Error al consultar corte de caja.' });
+  }
+});
 
-    const usuariosActualizados = await obtenerUsuarios();
-    io.emit('usuarios:actualizados', usuariosActualizados);
-    io.emit('pos:estado', estadoPOS);
-    io.emit('pos:transaccion_exitosa', respuestaPagoMixto);
+app.post('/api/corte/cerrar', requerirAuth, async (req, res) => {
+  try {
+    const efectivoContado = Number(Number(req.body.efectivo_contado || 0).toFixed(2));
+    const nuevoFondo = Math.max(0, Number(req.body.nuevo_fondo_inicial || 2500));
+    const notas = String(req.body.notas || '').trim();
 
-    emitirBitacora(
-      'exito',
-      `Pago mixto de ${usuario.nombre}: -${puntosUsados.toFixed(2)} pts + $${faltanteEfectivo.toFixed(2)} en efectivo (Pagó con $${efectivoRecibido.toFixed(2)} | Cambio: $${cambioEntregado.toFixed(2)})`
+    const actual = await calcularCorteActual();
+    const diferencia = Number(
+      (efectivoContado - actual.efectivo_esperado).toFixed(2)
     );
 
-    res.json(respuestaPagoMixto);
-  } catch (error) {
-    res.status(500).json({
-      ok: false,
-      error: 'Error al procesar el pago mixto.',
-      detalle: error.message,
+    const cierreDatos = {
+      fecha_cierre: new Date(),
+      cajero: req.usuarioActual.nombre,
+      ventas_efectivo: actual.ventas_efectivo,
+      ventas_tarjeta: actual.ventas_tarjeta,
+      ventas_transferencia: actual.ventas_transferencia,
+      ventas_credito: actual.ventas_credito,
+      abonos_efectivo: actual.abonos_efectivo,
+      efectivo_esperado: actual.efectivo_esperado,
+      efectivo_contado: efectivoContado,
+      diferencia,
+      total_operaciones: actual.total_operaciones,
+      notas,
+      estado: 'CERRADO',
+    };
+
+    const cortes = await obtenerCortes();
+    const nuevoFolioCorte = `CORTE-${new Date().getFullYear()}-${String(
+      cortes.length + 100
+    ).padStart(4, '0')}`;
+
+    const nuevoTurno = {
+      folio_corte: nuevoFolioCorte,
+      fecha_apertura: new Date(),
+      fecha_cierre: null,
+      cajero: req.usuarioActual.nombre,
+      fondo_inicial: nuevoFondo,
+      abonos_efectivo: 0,
+      estado: 'ABIERTO',
+    };
+
+    if (mongoConectado()) {
+      await CorteCaja.findByIdAndUpdate(actual.id, cierreDatos);
+      await CorteCaja.create(nuevoTurno);
+    } else {
+      const idx = cortesMemoria.findIndex((c) => String(c.id) === String(actual.id));
+      if (idx !== -1) {
+        cortesMemoria[idx] = { ...cortesMemoria[idx], ...cierreDatos };
+      }
+      cortesMemoria.push({ id: `corte-${Date.now()}`, ...nuevoTurno });
+    }
+
+    await emitirActualizacionGlobal();
+    res.json({
+      ok: true,
+      corteCerrado: { ...actual, ...cierreDatos },
     });
-  }
-});
-
-/**
- * GET /api/rfid?uid=XXXX
- * Endpoint principal consumido por el ESP32 + RC522 al detectar una tarjeta.
- */
-app.get('/api/rfid', async (req, res) => {
-  try {
-    registrarLatidoESP32(req);
-
-    const rawUid = req.query.uid;
-
-    if (!rawUid || rawUid.toString().trim() === '') {
-      return res.status(400).json({
-        ok: false,
-        status: 'MISSING_UID',
-      });
-    }
-
-    const uid = rawUid.toString().trim().toUpperCase();
-    const usuario = await buscarUsuarioPorUid(uid);
-
-    // REGLA DE SEGURIDAD RFID: Si el UID no existe, rechazar y abrir modal de registro en la web
-    if (!usuario) {
-      const respuestaNoAutorizada = {
-        ok: false,
-        status: 'UID_NO_REGISTRADO',
-        uid,
-        mensaje: 'Tarjeta RFID desconocida. No existe en la base de datos.',
-      };
-
-      emitirBitacora(
-        'error',
-        `Tarjeta desconocida detectada (UID: ${uid}) — Transacción rechazada`
-      );
-
-      io.emit('rfid:desconocido', {
-        uid,
-        timestamp: new Date().toISOString(),
-        respuestaESP32: respuestaNoAutorizada,
-      });
-
-      return res.status(404).json(respuestaNoAutorizada);
-    }
-
-    // CASO 1: Sistema en reposo (IDLE) -> Consulta rápida de saldo
-    if (estadoPOS.modo === 'IDLE' || !estadoPOS.esperandoTarjeta) {
-      const respuestaConsulta = {
-        ok: true,
-        status: 'CONSULTA_SALDO',
-        accion: 'IDLE',
-        usuario: {
-          nombre: usuario.nombre,
-          uid_tarjeta: usuario.uid_tarjeta,
-          puntos_actuales: usuario.puntos_actuales,
-        },
-      };
-
-      emitirBitacora(
-        'info',
-        `Tarjeta leída en espera: ${usuario.nombre} (${usuario.uid_tarjeta}) — Saldo: ${usuario.puntos_actuales} pts`
-      );
-
-      io.emit('rfid:lectura', respuestaConsulta);
-      return res.json(respuestaConsulta);
-    }
-
-    const totalCompra = estadoPOS.total;
-
-    // CASO 2: MODO [ACUMULAR PUNTOS] -> Abre ventana de cobro en efectivo + abono del 15% (con opción de cancelar y cálculo de cambio)
-    if (estadoPOS.modo === 'ACUMULAR') {
-      const puntosGanados = Number((totalCompra * 0.15).toFixed(2));
-      const saldoActual = Number(usuario.puntos_actuales || 0);
-
-      estadoPOS = {
-        modo: 'IDLE',
-        total: totalCompra,
-        esperandoTarjeta: false,
-        ultimaActualizacion: new Date().toISOString(),
-      };
-
-      const preCheckoutAcumular = {
-        ok: true,
-        status: 'PRE_CHECKOUT_ACUMULAR',
-        tipoCheckout: 'ACUMULAR',
-        usuario: {
-          nombre: usuario.nombre,
-          uid_tarjeta: usuario.uid_tarjeta,
-          puntos_actuales: saldoActual,
-          puntos_ganados: puntosGanados,
-          puntos_requeridos: totalCompra,
-          puntos_faltantes: totalCompra,
-        },
-      };
-
-      io.emit('pos:estado', estadoPOS);
-      io.emit('pos:pre_checkout', preCheckoutAcumular);
-
-      emitirBitacora(
-        'info',
-        `Tarjeta leída para ACUMULAR: ${usuario.nombre} (${usuario.uid_tarjeta}) — Esperando confirmación de cobro ($${totalCompra.toFixed(2)}) en caja`
-      );
-
-      return res.json(preCheckoutAcumular);
-    }
-
-    // CASO 3: MODO [PAGAR CON PUNTOS] -> Abre ventana de confirmación / cálculo de faltante y cambio (con opción de cancelar)
-    if (estadoPOS.modo === 'PAGAR') {
-      const saldoDisponible = Number(usuario.puntos_actuales || 0);
-      const puntosAUsar = Number(Math.min(saldoDisponible, totalCompra).toFixed(2));
-      const faltante = Number(Math.max(0, totalCompra - puntosAUsar).toFixed(2));
-
-      estadoPOS = {
-        modo: 'IDLE',
-        total: totalCompra,
-        esperandoTarjeta: false,
-        ultimaActualizacion: new Date().toISOString(),
-      };
-
-      const preCheckoutPagar = {
-        ok: true,
-        status: faltante > 0 ? 'SALDO_PARCIAL' : 'SALDO_SUFICIENTE',
-        tipoCheckout: faltante > 0 ? 'PAGO_MIXTO' : 'PAGAR_PUNTOS_TOTAL',
-        usuario: {
-          nombre: usuario.nombre,
-          uid_tarjeta: usuario.uid_tarjeta,
-          puntos_actuales: saldoDisponible,
-          puntos_a_usar: puntosAUsar,
-          puntos_requeridos: totalCompra,
-          puntos_faltantes: faltante,
-        },
-      };
-
-      io.emit('pos:estado', estadoPOS);
-      io.emit('pos:pre_checkout', preCheckoutPagar);
-
-      emitirBitacora(
-        'info',
-        faltante > 0
-          ? `Tarjeta leída para PAGO MIXTO: ${usuario.nombre} usa ${puntosAUsar.toFixed(2)} pts + faltan $${faltante.toFixed(2)} en efectivo`
-          : `Tarjeta leída para PAGO CON PUNTOS: ${usuario.nombre} cubre $${totalCompra.toFixed(2)} con sus puntos (${saldoDisponible.toFixed(2)} pts disponibles)`
-      );
-
-      return res.json(preCheckoutPagar);
-    }
   } catch (error) {
-    console.error('Error en /api/rfid:', error);
-    emitirBitacora('error', `Error al procesar lectura RFID: ${error.message}`);
-    res.status(500).json({
-      ok: false,
-      status: 'SERVER_ERROR',
-      detalle: error.message,
-    });
+    res.status(500).json({ ok: false, error: 'Error al realizar el corte de caja.' });
   }
 });
 
 // ============================================================================
-// 5. COMUNICACION EN TIEMPO REAL CON SOCKET.IO
+// 11. SOCKET.IO PARA SINCRONIZACION EN TIEMPO REAL ENTRE CAJAS
 // ============================================================================
-io.on('connection', async (socket) => {
-  console.log(`[SOCKET] Panel web conectado [ID: ${socket.id}]`);
-
-  let usuarios = [];
-  let catalogo = [];
-  try {
-    catalogo = await obtenerCatalogo();
-    usuarios = await obtenerUsuarios();
-  } catch (err) {
-    console.error('Error al consultar estado inicial:', err.message);
-  }
-
-  socket.emit('init:datos', {
-    catalogo,
-    usuarios,
-    estadoPOS,
-    estadoESP32,
-    bitacora: historialBitacora,
-  });
-
+io.on('connection', (socket) => {
+  console.log(`[SOCKET] Terminal conectada [${socket.id}]`);
   socket.on('disconnect', () => {
-    console.log(`[SOCKET] Panel web desconectado [ID: ${socket.id}]`);
+    console.log(`[SOCKET] Terminal desconectada [${socket.id}]`);
   });
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[SERVER] Servidor IoT Ferreteria corriendo en http://localhost:${PORT}`);
-  console.log(`[RFID] Endpoint listo en: http://localhost:${PORT}/api/rfid?uid=XXXX`);
+  console.log(`[SERVER] Casa de Materiales POS corriendo en http://localhost:${PORT}`);
   conectarBaseDeDatos();
 });

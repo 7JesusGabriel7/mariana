@@ -3,551 +3,1168 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ferretería POS &amp; Lealtad IoT — Sistema RFID</title>
+  <title>Materiales El Roble — Punto de Venta | Casa de Materiales</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link href="https://cdn.jsdelivr.net/npm/remixicon@4.3.0/fonts/remixicon.css" rel="stylesheet" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    href="https://cdn.jsdelivr.net/npm/remixicon@4.3.0/fonts/remixicon.css"
+    rel="stylesheet"
+  />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- ENCABEZADO PRINCIPAL -->
-  <header class="app-header">
-    <div class="header-brand">
-      <div class="brand-logo">
-        <i class="ri-tools-fill"></i>
-      </div>
-      <div class="brand-titles">
-        <div class="brand-title-row">
-          <h1>FERRETERÍA POS</h1>
-          <span class="version-tag">IOT RFID v2.0</span>
+  <!-- ========================================================================
+       PANTALLA 0: INICIO DE SESIÓN (LOGIN CON ROLES)
+       ======================================================================== -->
+  <section id="login-screen" class="login-screen">
+    <div class="login-wrapper">
+      <div class="login-brand-panel">
+        <div class="login-brand-top">
+          <div class="login-logo-box">
+            <i class="ri-building-2-fill"></i>
+          </div>
+          <div>
+            <span class="brand-kicker">SISTEMA DE GESTIÓN Y CAJA</span>
+            <h1>MATERIALES EL ROBLE</h1>
+          </div>
         </div>
-        <p>Terminal de Punto de Venta y Fidelización — ESP32 &amp; RC522</p>
-      </div>
-    </div>
 
-    <!-- INDICADORES DE CONEXIÓN (ESP32 FÍSICO + SERVIDOR) -->
-    <div class="header-actions">
-      <div id="esp32-badge" class="status-pill status-offline" title="Estado de enlace con el microcontrolador ESP32">
-        <span class="status-dot"></span>
-        <i class="ri-router-line"></i>
-        <span id="esp32-text">ESP32 Desconectado</span>
-      </div>
+        <p class="login-tagline">
+          Plataforma integral de Punto de Venta para Casa de Materiales: control de
+          inventario por unidad de obra, entregas con flete, crédito a contratistas,
+          cotizaciones y corte de caja en tiempo real.
+        </p>
 
-      <div id="socket-badge" class="status-pill status-offline" title="Estado del canal de tiempo real Socket.IO">
-        <span class="status-dot"></span>
-        <i class="ri-broadcast-line"></i>
-        <span id="socket-text">Servidor Offline</span>
-      </div>
-
-      <button id="btn-abrir-modal-manual" class="btn btn-secondary-header">
-        <i class="ri-id-card-line"></i>
-        <span>Registrar UID</span>
-      </button>
-    </div>
-  </header>
-
-  <!-- CONTENEDOR PRINCIPAL -->
-  <main class="workspace">
-    <!-- FILA SUPERIOR: SECCIÓN 1 (CATÁLOGO) + SECCIÓN 2 (CAJA Y ACCIONES RFID) -->
-    <div class="pos-top-grid">
-      <!-- SECCIÓN 1: CATÁLOGO DE PRODUCTOS (CON GESTIÓN AGREGAR / EDITAR) -->
-      <section class="panel catalog-panel">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <div class="panel-icon"><i class="ri-store-2-line"></i></div>
+        <div class="login-features">
+          <div class="login-feat-item">
+            <i class="ri-store-2-line"></i>
             <div>
-              <h2>Catálogo de Productos</h2>
-              <p>Haz clic en un producto para sumarlo a la venta o en el icono de lápiz para editarlo</p>
+              <strong>Caja Rápida y Entregas a Obra</strong>
+              <span>Cálculo automático de IVA, descuentos, flete y cambio en efectivo.</span>
             </div>
           </div>
-
-          <div class="catalog-toolbar">
-            <div class="search-box">
-              <i class="ri-search-line"></i>
-              <input type="text" id="input-buscar-producto" placeholder="Buscar por nombre o SKU..." />
-            </div>
-            <span id="catalogo-contador" class="sku-counter">15 SKUs</span>
-            <button id="btn-nuevo-producto" class="btn-add-product">
-              <i class="ri-add-line"></i>
-              <span>Nuevo Producto</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Filtros rápidos por categoría -->
-        <div id="categorias-bar" class="category-pills">
-          <button class="cat-pill active" data-cat="TODOS">
-            <i class="ri-apps-2-line"></i> Todos
-          </button>
-          <button class="cat-pill" data-cat="Herramienta">
-            <i class="ri-hammer-line"></i> Herramientas
-          </button>
-          <button class="cat-pill" data-cat="Electricidad">
-            <i class="ri-flashlight-line"></i> Eléctrico
-          </button>
-          <button class="cat-pill" data-cat="Medición">
-            <i class="ri-ruler-2-line"></i> Medición y Corte
-          </button>
-          <button class="cat-pill" data-cat="Seguridad">
-            <i class="ri-shield-check-line"></i> Seguridad y Pintura
-          </button>
-        </div>
-
-        <div id="productos-grid" class="productos-grid">
-          <!-- Renderizado dinámico desde app.js -->
-        </div>
-      </section>
-
-      <!-- SECCIÓN 2: TERMINAL DE CAJA Y OPERACIONES DE LEALTAD -->
-      <section class="panel checkout-panel">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <div class="panel-icon"><i class="ri-shopping-bag-3-line"></i></div>
+          <div class="login-feat-item">
+            <i class="ri-stack-line"></i>
             <div>
-              <h2>Orden de Venta</h2>
-              <p>Cálculo de importe y puntos RFID</p>
+              <strong>Inventario de Materiales</strong>
+              <span>Cemento, varilla, block, agregados, plomería y alertas de stock bajo.</span>
             </div>
           </div>
-          <button id="btn-vaciar-carrito" class="btn-clear-cart" title="Vaciar orden actual">
-            <i class="ri-delete-bin-6-line"></i>
-            <span>Limpiar</span>
-          </button>
-        </div>
-
-        <!-- Lista de productos en el carrito -->
-        <div id="carrito-lista" class="cart-items-container">
-          <div class="cart-empty-state">
-            <i class="ri-inbox-archive-line"></i>
-            <p>Orden sin artículos</p>
-            <span>Haz clic en los productos del catálogo para sumarlos al total.</span>
-          </div>
-        </div>
-
-        <!-- Resumen Financiero y de Lealtad -->
-        <div class="checkout-summary">
-          <div class="summary-line">
-            <span class="summary-label">Artículos en orden</span>
-            <span id="total-articulos" class="summary-val-mono">0 unidades</span>
-          </div>
-          <div class="summary-line">
-            <span class="summary-label">Bonificación Acumulable (15%)</span>
-            <span id="puntos-acumular-preview" class="summary-val-emerald">+0.00 PTS</span>
-          </div>
-          <div class="summary-divider"></div>
-          <div class="summary-line summary-total">
-            <span>TOTAL OPERACIÓN</span>
-            <strong id="total-monto">$0.00</strong>
-          </div>
-        </div>
-
-        <!-- Estado del Lector RC522 ("Esperando Tarjeta...") -->
-        <div id="estado-lector-banner" class="rfid-state-box state-idle">
-          <div class="rfid-state-left">
-            <div id="reader-icon-wrap" class="rfid-state-icon">
-              <i id="reader-icon" class="ri-rfid-line"></i>
-            </div>
-            <div class="rfid-state-text">
-              <strong id="reader-title">LECTOR RC522 EN REPOSO</strong>
-              <p id="reader-subtitle">Agrega productos y selecciona una operación.</p>
-            </div>
-          </div>
-          <button id="btn-cancelar-espera" class="btn-abort hidden">
-            <i class="ri-close-line"></i>
-            <span>Cancelar</span>
-          </button>
-        </div>
-
-        <!-- Botones de Acción (Acumular Puntos / Pagar con Puntos / Cliente en General) -->
-        <div class="pos-actions">
-          <button id="btn-acumular" class="btn-pos btn-pos-accumulate" disabled>
-            <div class="btn-pos-icon"><i class="ri-award-line"></i></div>
-            <div class="btn-pos-content">
-              <strong>ACUMULAR PUNTOS</strong>
-              <span>Abonar 15% de la compra</span>
-            </div>
-          </button>
-
-          <button id="btn-pagar" class="btn-pos btn-pos-pay" disabled>
-            <div class="btn-pos-icon"><i class="ri-bank-card-2-line"></i></div>
-            <div class="btn-pos-content">
-              <strong>PAGAR CON PUNTOS</strong>
-              <span>Descontar del saldo RFID</span>
-            </div>
-          </button>
-
-          <button id="btn-cobro-general" class="btn-pos btn-pos-general" disabled>
-            <div class="btn-pos-icon"><i class="ri-cash-line"></i></div>
-            <div class="btn-pos-content">
-              <strong>SOLO PAGAR — CLIENTE EN GENERAL</strong>
-              <span>Cobro directo sin tarjeta RFID (Los puntos de esta compra se pierden)</span>
-            </div>
-          </button>
-
-          <button id="btn-cancelar-compra" class="btn-pos btn-pos-cancel" disabled>
-            <div class="btn-pos-icon"><i class="ri-close-circle-line"></i></div>
-            <div class="btn-pos-content">
-              <strong>CANCELAR COMPRA</strong>
-              <span>Anular toda la orden actual y regresar a reposo</span>
-            </div>
-          </button>
-        </div>
-      </section>
-    </div>
-
-    <!-- FILA INFERIOR: SECCIÓN 3 (USUARIOS REGISTRADOS) + SECCIÓN 4 (BITÁCORA EN VIVO) -->
-    <div class="pos-bottom-grid">
-      <!-- SECCIÓN 3: TABLA DE USUARIOS REGISTRADOS -->
-      <section class="panel users-panel">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <div class="panel-icon"><i class="ri-group-line"></i></div>
+          <div class="login-feat-item">
+            <i class="ri-bar-chart-box-line"></i>
             <div>
-              <h2>Tarjetas RFID Registradas</h2>
-              <p>Base de datos de clientes en MongoDB</p>
+              <strong>Reportes y Corte de Caja</strong>
+              <span>Ventas de los últimos 7 días, cartera de crédito y arqueo por turno.</span>
             </div>
-          </div>
-          <span id="usuarios-contador" class="count-pill">0 registros</span>
-        </div>
-
-        <div class="data-table-container">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>UID Tarjeta</th>
-                <th>Titular Registrado</th>
-                <th class="col-right">Saldo Disponible</th>
-              </tr>
-            </thead>
-            <tbody id="tabla-usuarios-body">
-              <!-- Renderizado dinámico desde app.js -->
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- SECCIÓN 4: BITÁCORA EN VIVO ESTILO TERMINAL -->
-      <section class="panel terminal-panel">
-        <div class="panel-header terminal-panel-header">
-          <div class="panel-title-group">
-            <div class="panel-icon"><i class="ri-terminal-box-line"></i></div>
-            <div>
-              <h2>Bitácora de Eventos en Vivo</h2>
-              <p>Flujo bidireccional ESP32 &lt;-&gt; Node.js &lt;-&gt; Socket.IO</p>
-            </div>
-          </div>
-          <button id="btn-limpiar-bitacora" class="btn-clear-terminal">
-            <i class="ri-eraser-line"></i>
-            <span>Limpiar consola</span>
-          </button>
-        </div>
-
-        <div id="terminal-log" class="terminal-console">
-          <!-- Eventos en tiempo real -->
-        </div>
-      </section>
-    </div>
-  </main>
-
-  <!-- ==========================================================================
-       MODAL 1: COMPRA COMPLETADA EXITOSAMENTE (COMPROBANTE DE OPERACIÓN RFID)
-       ========================================================================== -->
-  <div id="modal-transaccion" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div id="receipt-modal-card" class="modal-card receipt-modal-card">
-      <div id="receipt-header-box" class="receipt-hero receipt-success">
-        <div class="receipt-icon-circle">
-          <i id="receipt-icon" class="ri-checkbox-circle-fill"></i>
-        </div>
-        <div class="receipt-hero-text">
-          <span id="receipt-badge" class="receipt-type-tag">OPERACIÓN APROBADA</span>
-          <h3 id="receipt-title">¡Compra Completada Exitosamente!</h3>
-          <p id="receipt-subtitle">La transacción RFID se procesó y guardó en MongoDB.</p>
-        </div>
-      </div>
-
-      <div class="receipt-body">
-        <div class="receipt-summary-col">
-          <div class="receipt-row">
-            <span class="r-label"><i class="ri-user-3-line"></i> Cliente</span>
-            <strong id="rec-cliente" class="r-val">—</strong>
-          </div>
-          <div class="receipt-row">
-            <span class="r-label"><i class="ri-rfid-line"></i> UID Tarjeta RFID</span>
-            <span id="rec-uid" class="uid-badge">—</span>
-          </div>
-          <div class="receipt-row">
-            <span class="r-label"><i class="ri-shopping-cart-2-line"></i> Total de Compra</span>
-            <strong id="rec-total" class="r-val-mono">$0.00</strong>
-          </div>
-          <div class="receipt-row">
-            <span class="r-label"><i class="ri-history-line"></i> Saldo en Tarjeta</span>
-            <span id="rec-saldo-ant" class="r-val-mono">0.00 PTS</span>
-          </div>
-          <div class="receipt-row">
-            <span id="rec-mov-label" class="r-label"><i class="ri-exchange-funds-line"></i> Puntos Abonados</span>
-            <strong id="rec-mov-val" class="r-val-highlight">+0.00 PTS</strong>
-          </div>
-
-          <!-- Fila extra para mostrar Efectivo y Cambio cuando es Pago Mixto -->
-          <div id="rec-extra-efectivo-row" class="receipt-row hidden">
-            <span class="r-label"><i class="ri-hand-coin-line"></i> Efectivo Recibido</span>
-            <strong id="rec-extra-efectivo-val" class="r-val-mono">$0.00</strong>
-          </div>
-
-          <div class="receipt-divider"></div>
-
-          <div class="receipt-total-balance">
-            <span id="rec-balance-label">NUEVO SALDO EN TARJETA</span>
-            <strong id="rec-saldo-nuevo">0.00 PTS</strong>
-          </div>
-        </div>
-
-        <!-- SECCIÓN DE PAGO COMPLEMENTARIO EN EFECTIVO (CUANDO FALTAN PUNTOS) -->
-        <div id="cash-complement-box" class="cash-complement-box hidden">
-          <div class="cash-complement-header">
-            <div class="cash-header-icon"><i class="ri-coins-line"></i></div>
-            <div>
-              <strong>Pagar Faltante con Efectivo</strong>
-              <p>Ingresa con cuánto paga el cliente para calcular el cambio</p>
-            </div>
-          </div>
-
-          <div class="cash-input-group">
-            <label for="input-efectivo-recibido">
-              <span>Efectivo recibido ($)</span>
-              <strong id="label-faltante-exacto" class="faltante-pill">Faltan: $0.00</strong>
-            </label>
-            <div class="cash-input-wrapper">
-              <span class="currency-prefix">$</span>
-              <input
-                type="number"
-                id="input-efectivo-recibido"
-                min="0"
-                step="0.50"
-                placeholder="0.00"
-                autocomplete="off"
-              />
-            </div>
-
-            <div class="quick-bills-bar">
-              <button type="button" id="btn-bill-exacto" class="bill-pill">Exacto</button>
-              <button type="button" class="bill-pill" data-bill="20">$20</button>
-              <button type="button" class="bill-pill" data-bill="50">$50</button>
-              <button type="button" class="bill-pill" data-bill="100">$100</button>
-              <button type="button" class="bill-pill" data-bill="200">$200</button>
-              <button type="button" class="bill-pill" data-bill="500">$500</button>
-            </div>
-          </div>
-
-          <div id="cash-change-banner" class="cash-change-banner">
-            <span id="cash-change-label">CAMBIO A DEVOLVER</span>
-            <strong id="cash-change-amount">$0.00</strong>
           </div>
         </div>
       </div>
 
-      <div class="modal-footer receipt-footer">
-        <button type="button" id="btn-cancelar-compra-modal" class="btn-modal btn-modal-danger hidden">
-          <i class="ri-close-circle-line"></i>
-          <span>Cancelar Compra</span>
-        </button>
-
-        <button type="button" id="btn-confirmar-pago-mixto" class="btn-modal btn-modal-submit hidden">
-          <i class="ri-cash-line"></i>
-          <span>Cobrar Faltante y Finalizar</span>
-        </button>
-
-        <button type="button" id="btn-cerrar-transaccion" class="btn-modal btn-modal-submit btn-full">
-          <i class="ri-check-double-line"></i>
-          <span>Aceptar y Continuar</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==========================================================================
-       MODAL 2: AGREGAR / EDITAR PRODUCTO DEL CATÁLOGO
-       ========================================================================== -->
-  <div id="modal-producto" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card modal-card-wide">
-      <div class="modal-banner manual-mode">
-        <div class="modal-banner-icon">
-          <i id="modal-prod-icono-header" class="ri-box-3-line"></i>
+      <div class="login-form-panel">
+        <div class="login-form-head">
+          <h2>Iniciar Sesión</h2>
+          <p>Ingresa tus credenciales de operador para acceder al sistema.</p>
         </div>
-        <div class="modal-banner-body">
-          <h3 id="modal-prod-titulo">Agregar Nuevo Producto</h3>
-          <p id="modal-prod-subtitulo">Configura los datos del artículo para el catálogo de la ferretería.</p>
-        </div>
-      </div>
 
-      <form id="form-producto" class="modal-form">
-        <input type="hidden" id="input-prod-id" />
-
-        <div class="form-row-2col">
+        <form id="form-login" class="login-form">
           <div class="field-group">
-            <label for="input-prod-sku">
-              <i class="ri-lock-2-line"></i> Código SKU (Fijo)
+            <label for="login-username">
+              <i class="ri-user-3-line"></i> Usuario
             </label>
             <input
               type="text"
-              id="input-prod-sku"
-              readonly
-              title="El código SKU es fijo y asignado automáticamente"
-              autocomplete="off"
+              id="login-username"
+              required
+              autocomplete="username"
+              placeholder="Ej. admin o cajero"
             />
           </div>
 
           <div class="field-group">
-            <label for="input-prod-precio">
-              <i class="ri-money-dollar-circle-line"></i> Precio Unitario ($)
+            <label for="login-password">
+              <i class="ri-lock-2-line"></i> Contraseña
             </label>
+            <div class="password-input-wrap">
+              <input
+                type="password"
+                id="login-password"
+                required
+                autocomplete="current-password"
+                placeholder="Ingresa tu contraseña"
+              />
+              <button
+                type="button"
+                id="btn-toggle-pass"
+                class="btn-eye"
+                title="Mostrar / ocultar contraseña"
+              >
+                <i class="ri-eye-line"></i>
+              </button>
+            </div>
+          </div>
+
+          <p id="login-error" class="form-error hidden"></p>
+
+          <button type="submit" id="btn-login-submit" class="btn-primary btn-full">
+            <i class="ri-login-box-line"></i>
+            <span>Entrar al Punto de Venta</span>
+          </button>
+        </form>
+
+        <div class="demo-accounts-box">
+          <span class="demo-title">Accesos rápidos de demostración (haz clic para llenar):</span>
+          <div class="demo-pills">
+            <button type="button" class="demo-pill" data-user="admin" data-pass="admin123">
+              <i class="ri-shield-user-line"></i>
+              <div>
+                <strong>Administrador</strong>
+                <small>admin / admin123</small>
+              </div>
+            </button>
+            <button type="button" class="demo-pill" data-user="cajero" data-pass="cajero123">
+              <i class="ri-user-received-2-line"></i>
+              <div>
+                <strong>Cajero</strong>
+                <small>cajero / cajero123</small>
+              </div>
+            </button>
+            <button type="button" class="demo-pill" data-user="almacen" data-pass="almacen123">
+              <i class="ri-archive-drawer-line"></i>
+              <div>
+                <strong>Almacén</strong>
+                <small>almacen / almacen123</small>
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================================
+       APLICACIÓN PRINCIPAL (SIDEBAR + TOPBAR + 6 VISTAS)
+       ======================================================================== -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- BARRA LATERAL -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-icon-sm">
+          <i class="ri-building-2-fill"></i>
+        </div>
+        <div class="brand-copy">
+          <strong>EL ROBLE</strong>
+          <span>Casa de Materiales</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-view="pos">
+          <i class="ri-store-2-line"></i>
+          <span>Punto de Venta</span>
+        </button>
+        <button class="nav-item" data-view="dashboard">
+          <i class="ri-bar-chart-box-line"></i>
+          <span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-view="ventas">
+          <i class="ri-receipt-line"></i>
+          <span>Ventas y Cotizaciones</span>
+        </button>
+        <button class="nav-item" data-view="inventario">
+          <i class="ri-stack-line"></i>
+          <span>Inventario</span>
+          <span id="nav-badge-stock" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="clientes">
+          <i class="ri-building-4-line"></i>
+          <span>Clientes y Crédito</span>
+        </button>
+        <button class="nav-item" data-view="corte">
+          <i class="ri-safe-2-line"></i>
+          <span>Corte de Caja</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div id="user-avatar" class="user-avatar">CM</div>
+          <div class="user-meta">
+            <strong id="user-name">Carlos Mendoza</strong>
+            <span id="user-role" class="role-tag">ADMIN</span>
+          </div>
+        </div>
+        <button id="btn-logout" class="btn-logout" title="Cerrar sesión">
+          <i class="ri-logout-box-r-line"></i>
+          <span>Salir</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h2 id="view-title">Punto de Venta</h2>
+          <p id="view-subtitle">Venta de materiales en mostrador y entregas a obra</p>
+        </div>
+
+        <div class="topbar-right">
+          <div class="status-chip status-online">
+            <span class="dot"></span>
+            <span id="topbar-turno-text">Turno Activo</span>
+          </div>
+          <div class="clock-chip">
+            <i class="ri-time-line"></i>
+            <span id="live-clock">--:--:--</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="view-container">
+        <!-- ==================================================================
+             VISTA 1: PUNTO DE VENTA (CAJA)
+             ================================================================== -->
+        <section id="view-pos" class="view-section active">
+          <div class="pos-grid">
+            <!-- Catálogo -->
+            <div class="panel catalog-panel">
+              <div class="panel-head-row">
+                <div class="search-box">
+                  <i class="ri-search-line"></i>
+                  <input
+                    type="text"
+                    id="pos-search"
+                    placeholder="Buscar cemento, varilla, block, tubo o SKU (MAT-001)..."
+                    autocomplete="off"
+                  />
+                </div>
+                <span id="pos-catalog-count" class="count-pill">0 materiales</span>
+              </div>
+
+              <div id="pos-categories" class="categories-strip">
+                <button class="cat-pill active" data-cat="TODOS">Todos</button>
+                <button class="cat-pill" data-cat="Cementos y Morteros">Cementos</button>
+                <button class="cat-pill" data-cat="Acero y Varilla">Acero y Varilla</button>
+                <button class="cat-pill" data-cat="Block y Tabique">Block y Tabique</button>
+                <button class="cat-pill" data-cat="Agregados">Agregados</button>
+                <button class="cat-pill" data-cat="Plomería y Tubería">Plomería</button>
+                <button class="cat-pill" data-cat="Eléctrico">Eléctrico</button>
+                <button class="cat-pill" data-cat="Pinturas e Impermeabilizantes">Pinturas</button>
+              </div>
+
+              <div id="pos-materials-grid" class="materials-grid">
+                <!-- Renderizado dinámico -->
+              </div>
+            </div>
+
+            <!-- Orden / Carrito -->
+            <div class="panel cart-panel">
+              <div class="panel-head-row">
+                <div class="panel-title-sm">
+                  <i class="ri-shopping-cart-2-line"></i>
+                  <div>
+                    <h3>Orden de Compra</h3>
+                    <span id="cart-items-count">0 conceptos</span>
+                  </div>
+                </div>
+                <button id="btn-clear-cart" class="btn-ghost-sm" title="Vaciar orden">
+                  <i class="ri-delete-bin-6-line"></i>
+                  <span>Vaciar</span>
+                </button>
+              </div>
+
+              <!-- Cliente & Tipo de Entrega -->
+              <div class="order-config-box">
+                <div class="order-config-row">
+                  <label for="pos-client-select">
+                    <i class="ri-user-star-line"></i> Cliente
+                  </label>
+                  <select id="pos-client-select" class="select-compact"></select>
+                </div>
+
+                <div class="delivery-toggle-row">
+                  <button
+                    type="button"
+                    class="delivery-tab active"
+                    data-delivery="MOSTRADOR"
+                  >
+                    <i class="ri-store-line"></i> Mostrador
+                  </button>
+                  <button
+                    type="button"
+                    class="delivery-tab"
+                    data-delivery="ENTREGA_OBRA"
+                  >
+                    <i class="ri-truck-line"></i> Entrega a Obra
+                  </button>
+                </div>
+
+                <div id="delivery-extra-fields" class="delivery-extra hidden">
+                  <input
+                    type="text"
+                    id="pos-delivery-address"
+                    placeholder="Dirección de la obra / referencias..."
+                  />
+                  <div class="flete-input-row">
+                    <span>Costo de Flete ($):</span>
+                    <input
+                      type="number"
+                      id="pos-flete-amount"
+                      min="0"
+                      step="10"
+                      value="350"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Lista de artículos -->
+              <div id="pos-cart-list" class="cart-list">
+                <!-- Renderizado dinámico -->
+              </div>
+
+              <!-- Ajustes: Descuento e IVA -->
+              <div class="order-modifiers">
+                <div class="modifier-item">
+                  <span>Descuento (%)</span>
+                  <input
+                    type="number"
+                    id="pos-discount-pct"
+                    min="0"
+                    max="50"
+                    step="1"
+                    value="0"
+                  />
+                </div>
+                <label class="iva-toggle">
+                  <input type="checkbox" id="pos-iva-toggle" checked />
+                  <span>Aplicar IVA (16%)</span>
+                </label>
+              </div>
+
+              <!-- Totales -->
+              <div class="totals-box">
+                <div class="total-line">
+                  <span>Subtotal</span>
+                  <strong id="pos-subtotal">$0.00</strong>
+                </div>
+                <div id="pos-discount-line" class="total-line hidden">
+                  <span>Descuento</span>
+                  <strong id="pos-discount-val" class="text-emerald">-$0.00</strong>
+                </div>
+                <div class="total-line">
+                  <span>IVA (16%)</span>
+                  <strong id="pos-iva-val">$0.00</strong>
+                </div>
+                <div id="pos-flete-line" class="total-line hidden">
+                  <span>Flete a Obra</span>
+                  <strong id="pos-flete-val">$0.00</strong>
+                </div>
+                <div class="total-divider"></div>
+                <div class="total-grand">
+                  <span>TOTAL A PAGAR</span>
+                  <strong id="pos-grand-total">$0.00</strong>
+                </div>
+              </div>
+
+              <!-- Botones de acción -->
+              <div class="cart-actions">
+                <button id="btn-open-checkout" class="btn-primary btn-lg" disabled>
+                  <i class="ri-cash-line"></i>
+                  <span>Cobrar Venta</span>
+                </button>
+                <div class="cart-actions-row">
+                  <button id="btn-save-quote" class="btn-secondary" disabled>
+                    <i class="ri-file-list-3-line"></i>
+                    <span>Cotización</span>
+                  </button>
+                  <button id="btn-cancel-order" class="btn-danger-soft" disabled>
+                    <i class="ri-close-circle-line"></i>
+                    <span>Cancelar</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================================================================
+             VISTA 2: DASHBOARD Y REPORTES
+             ================================================================== -->
+        <section id="view-dashboard" class="view-section">
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-orange"><i class="ri-money-dollar-circle-line"></i></div>
+              <div class="kpi-data">
+                <span>Ventas de Hoy</span>
+                <strong id="kpi-hoy">$0.00</strong>
+                <small id="kpi-hoy-ops">0 operaciones</small>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-emerald"><i class="ri-line-chart-line"></i></div>
+              <div class="kpi-data">
+                <span>Ingresos Últimos 7 Días</span>
+                <strong id="kpi-7dias">$0.00</strong>
+                <small id="kpi-7dias-ops">0 ventas cerradas</small>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-blue"><i class="ri-bill-line"></i></div>
+              <div class="kpi-data">
+                <span>Ticket Promedio</span>
+                <strong id="kpi-ticket">$0.00</strong>
+                <small id="kpi-cotizaciones">0 cotizaciones activas</small>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-crimson"><i class="ri-alert-line"></i></div>
+              <div class="kpi-data">
+                <span>Por Cobrar / Stock Bajo</span>
+                <strong id="kpi-cobrar">$0.00</strong>
+                <small id="kpi-stock-bajo">0 materiales en alerta</small>
+              </div>
+            </article>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="panel chart-panel">
+              <div class="panel-head-row">
+                <div>
+                  <h3>Ventas de los Últimos 7 Días</h3>
+                  <p class="panel-sub">Ingresos diarios por ventas completadas</p>
+                </div>
+              </div>
+              <div id="chart-7dias" class="bar-chart-wrap">
+                <!-- Barras dinámicas -->
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head-row">
+                <div>
+                  <h3>Métodos de Pago</h3>
+                  <p class="panel-sub">Distribución de ingresos totales</p>
+                </div>
+              </div>
+              <div id="chart-metodos" class="breakdown-list">
+                <!-- Barras de progreso -->
+              </div>
+            </div>
+          </div>
+
+          <div class="dashboard-grid dashboard-grid-bottom">
+            <div class="panel">
+              <div class="panel-head-row">
+                <div>
+                  <h3>Materiales Más Vendidos</h3>
+                  <p class="panel-sub">Top 6 por monto de ventas</p>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>SKU</th>
+                      <th>Material</th>
+                      <th class="col-right">Cantidad</th>
+                      <th class="col-right">Ingresos</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-top-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head-row">
+                <div>
+                  <h3>Alertas de Stock Bajo</h3>
+                  <p class="panel-sub">Materiales en o debajo de su mínimo</p>
+                </div>
+              </div>
+              <div id="dash-alerts-list" class="alerts-list">
+                <!-- Alertas dinámicas -->
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================================================================
+             VISTA 3: HISTORIAL DE VENTAS Y COTIZACIONES
+             ================================================================== -->
+        <section id="view-ventas" class="view-section">
+          <div class="panel">
+            <div class="toolbar-row">
+              <div class="search-box">
+                <i class="ri-search-line"></i>
+                <input
+                  type="text"
+                  id="ventas-search"
+                  placeholder="Buscar por folio (VTA-2026...), cliente o cajero..."
+                />
+              </div>
+
+              <div class="filter-group">
+                <select id="ventas-filter-estado" class="select-compact">
+                  <option value="TODAS">Todos los documentos</option>
+                  <option value="COMPLETADA">Ventas Completadas</option>
+                  <option value="PENDIENTE">Cotizaciones Pendientes</option>
+                  <option value="CANCELADA">Canceladas</option>
+                </select>
+                <select id="ventas-filter-metodo" class="select-compact">
+                  <option value="TODOS">Todos los pagos</option>
+                  <option value="EFECTIVO">Efectivo</option>
+                  <option value="TARJETA">Tarjeta</option>
+                  <option value="TRANSFERENCIA">Transferencia</option>
+                  <option value="CREDITO">Crédito</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="table-wrap table-tall">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Folio</th>
+                    <th>Fecha y Hora</th>
+                    <th>Cliente</th>
+                    <th>Entrega</th>
+                    <th>Pago</th>
+                    <th>Estado</th>
+                    <th class="col-right">Total</th>
+                    <th class="col-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="ventas-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================================================================
+             VISTA 4: INVENTARIO DE MATERIALES
+             ================================================================== -->
+        <section id="view-inventario" class="view-section">
+          <div class="kpi-grid kpi-grid-3">
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-orange"><i class="ri-stack-line"></i></div>
+              <div class="kpi-data">
+                <span>Total de SKUs</span>
+                <strong id="inv-kpi-skus">0</strong>
+                <small>Catálogo activo</small>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-emerald"><i class="ri-funds-box-line"></i></div>
+              <div class="kpi-data">
+                <span>Valor de Inventario (Venta)</span>
+                <strong id="inv-kpi-valor">$0.00</strong>
+                <small>Existencias valorizadas</small>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-crimson"><i class="ri-error-warning-line"></i></div>
+              <div class="kpi-data">
+                <span>Materiales en Stock Bajo</span>
+                <strong id="inv-kpi-bajo">0</strong>
+                <small>Requieren resurtido</small>
+              </div>
+            </article>
+          </div>
+
+          <div class="panel">
+            <div class="toolbar-row">
+              <div class="search-box">
+                <i class="ri-search-line"></i>
+                <input
+                  type="text"
+                  id="inv-search"
+                  placeholder="Buscar material por nombre, SKU, categoría o proveedor..."
+                />
+              </div>
+              <button id="btn-new-material" class="btn-primary">
+                <i class="ri-add-circle-line"></i>
+                <span>Nuevo Material</span>
+              </button>
+            </div>
+
+            <div class="table-wrap table-tall">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>Material</th>
+                    <th>Categoría</th>
+                    <th>Unidad</th>
+                    <th class="col-right">Costo</th>
+                    <th class="col-right">Precio Venta</th>
+                    <th class="col-right">Stock</th>
+                    <th class="col-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="inv-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================================================================
+             VISTA 5: CLIENTES Y CRÉDITO A CONTRATISTAS
+             ================================================================== -->
+        <section id="view-clientes" class="view-section">
+          <div class="panel">
+            <div class="toolbar-row">
+              <div>
+                <h3>Directorio de Clientes y Constructores</h3>
+                <p class="panel-sub">Líneas de crédito, saldos pendientes y registro de abonos</p>
+              </div>
+              <button id="btn-new-client" class="btn-primary">
+                <i class="ri-user-add-line"></i>
+                <span>Nuevo Cliente</span>
+              </button>
+            </div>
+
+            <div id="clientes-grid" class="clients-grid">
+              <!-- Tarjetas de clientes dinámicas -->
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================================================================
+             VISTA 6: CORTE DE CAJA
+             ================================================================== -->
+        <section id="view-corte" class="view-section">
+          <div class="corte-grid">
+            <div class="panel">
+              <div class="panel-head-row">
+                <div>
+                  <h3>Turno Activo — <span id="corte-folio">CORTE-2026</span></h3>
+                  <p id="corte-apertura" class="panel-sub">Abierto hoy</p>
+                </div>
+                <span class="badge badge-success">CAJA ABIERTA</span>
+              </div>
+
+              <div class="corte-rows">
+                <div class="corte-line">
+                  <span><i class="ri-safe-line"></i> Fondo Inicial de Caja</span>
+                  <strong id="corte-fondo">$0.00</strong>
+                </div>
+                <div class="corte-line">
+                  <span><i class="ri-cash-line"></i> Ventas en Efectivo</span>
+                  <strong id="corte-efectivo" class="text-emerald">$0.00</strong>
+                </div>
+                <div class="corte-line">
+                  <span><i class="ri-hand-coin-line"></i> Abonos de Crédito (Efectivo)</span>
+                  <strong id="corte-abonos" class="text-emerald">$0.00</strong>
+                </div>
+                <div class="corte-line">
+                  <span><i class="ri-bank-card-line"></i> Ventas con Tarjeta</span>
+                  <strong id="corte-tarjeta">$0.00</strong>
+                </div>
+                <div class="corte-line">
+                  <span><i class="ri-bank-line"></i> Ventas por Transferencia (SPEI)</span>
+                  <strong id="corte-transferencia">$0.00</strong>
+                </div>
+                <div class="corte-line">
+                  <span><i class="ri-file-user-line"></i> Ventas a Crédito</span>
+                  <strong id="corte-credito">$0.00</strong>
+                </div>
+                <div class="total-divider"></div>
+                <div class="corte-highlight">
+                  <span>EFECTIVO ESPERADO EN CAJÓN</span>
+                  <strong id="corte-esperado">$0.00</strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head-row">
+                <div>
+                  <h3>Arqueo y Cierre de Turno</h3>
+                  <p class="panel-sub">Cuenta el efectivo físico para generar el corte</p>
+                </div>
+              </div>
+
+              <form id="form-corte-cerrar" class="modal-form">
+                <div class="field-group">
+                  <label for="input-corte-contado">Efectivo Físico Contado en Caja ($)</label>
+                  <input
+                    type="number"
+                    id="input-corte-contado"
+                    min="0"
+                    step="0.50"
+                    required
+                    placeholder="Ej. 12500.00"
+                  />
+                </div>
+
+                <div id="corte-diff-box" class="diff-banner">
+                  <span>DIFERENCIA DE ARQUEO</span>
+                  <strong id="corte-diff-val">$0.00</strong>
+                </div>
+
+                <div class="field-group">
+                  <label for="input-corte-nuevo-fondo">Fondo Inicial para Próximo Turno ($)</label>
+                  <input
+                    type="number"
+                    id="input-corte-nuevo-fondo"
+                    min="0"
+                    step="50"
+                    value="2500"
+                  />
+                </div>
+
+                <div class="field-group">
+                  <label for="input-corte-notas">Observaciones del Turno</label>
+                  <input
+                    type="text"
+                    id="input-corte-notas"
+                    placeholder="Ej. Sin novedades, retiro de efectivo a bóveda..."
+                  />
+                </div>
+
+                <button type="submit" class="btn-primary btn-full">
+                  <i class="ri-lock-password-line"></i>
+                  <span>Realizar Corte y Cerrar Turno</span>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top: 1rem;">
+            <div class="panel-head-row">
+              <div>
+                <h3>Historial de Cortes Cerrados</h3>
+                <p class="panel-sub">Registro de arqueos anteriores</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Folio Corte</th>
+                    <th>Cierre</th>
+                    <th>Cajero</th>
+                    <th class="col-right">Esperado</th>
+                    <th class="col-right">Contado</th>
+                    <th class="col-right">Diferencia</th>
+                    <th>Notas</th>
+                  </tr>
+                </thead>
+                <tbody id="corte-history-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 1: COBRO DE VENTA / CONVERTIR COTIZACIÓN (DISEÑO 2 COLUMNAS)
+       ======================================================================== -->
+  <div id="modal-cobro" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div class="modal-header-icon">
+          <i class="ri-cash-line"></i>
+        </div>
+        <div>
+          <h3 id="cobro-modal-title">Finalizar Venta en Caja</h3>
+          <p id="cobro-modal-sub">Selecciona el método de pago y verifica el cambio a entregar.</p>
+        </div>
+        <button type="button" class="btn-modal-x" data-close="modal-cobro">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+
+      <div class="checkout-2col">
+        <!-- Columna izquierda: Resumen -->
+        <div class="checkout-summary-box">
+          <div class="summary-kv">
+            <span>Cliente</span>
+            <strong id="cobro-cliente">Público en General</strong>
+          </div>
+          <div class="summary-kv">
+            <span>Entrega</span>
+            <strong id="cobro-entrega">Mostrador</strong>
+          </div>
+          <div class="summary-kv">
+            <span>Artículos</span>
+            <strong id="cobro-articulos">0 conceptos</strong>
+          </div>
+          <div class="total-divider"></div>
+          <div class="summary-total-big">
+            <span>TOTAL A COBRAR</span>
+            <strong id="cobro-total">$0.00</strong>
+          </div>
+
+          <div class="field-group" style="margin-top: 0.75rem;">
+            <label for="cobro-notas">Notas de la venta / remisión</label>
             <input
-              type="number"
-              id="input-prod-precio"
-              required
-              min="0.5"
-              step="0.5"
-              placeholder="Ej. 150.00"
+              type="text"
+              id="cobro-notas"
+              placeholder="Ej. Entregar antes de las 5pm, llamar al residente..."
             />
           </div>
         </div>
 
-        <div class="field-group">
-          <label for="input-prod-nombre">
-            <i class="ri-price-tag-3-line"></i> Nombre del Artículo
-          </label>
-          <input
-            type="text"
-            id="input-prod-nombre"
-            required
-            placeholder="Ej. Esmeriladora Angular 4-1/2 850W"
-            autocomplete="off"
-          />
-        </div>
-
-        <div class="field-group">
-          <label for="input-prod-categoria">
-            <i class="ri-folder-3-line"></i> Categoría
-          </label>
-          <select id="input-prod-categoria" class="modal-select">
-            <option value="Herramienta Manual">Herramienta Manual</option>
-            <option value="Herramienta Eléctrica">Herramienta Eléctrica</option>
-            <option value="Fijación">Fijación</option>
-            <option value="Electricidad">Electricidad</option>
-            <option value="Plomería / Mecánica">Plomería / Mecánica</option>
-            <option value="Medición">Medición</option>
-            <option value="Corte">Corte</option>
-            <option value="Accesorios">Accesorios</option>
-            <option value="Seguridad">Seguridad</option>
-            <option value="Seguridad Industrial">Seguridad Industrial</option>
-            <option value="Abrasivos">Abrasivos</option>
-            <option value="Pinturas">Pinturas</option>
-          </select>
-        </div>
-
-        <div class="field-group">
-          <label><i class="ri-shape-line"></i> Selecciona un Icono</label>
-          <input type="hidden" id="input-prod-icono" value="ri-tools-line" />
-          <div id="icon-picker-grid" class="icon-picker-grid">
-            <!-- Iconos generados dinámicamente en app.js -->
-          </div>
-        </div>
-
-        <p id="modal-prod-error" class="modal-error hidden"></p>
-
-        <div class="modal-footer modal-footer-split">
-          <button type="button" id="btn-eliminar-producto" class="btn-modal btn-modal-danger hidden">
-            <i class="ri-delete-bin-line"></i>
-            <span>Eliminar</span>
-          </button>
-          <div class="modal-footer-right">
-            <button type="button" id="btn-cerrar-modal-prod" class="btn-modal btn-modal-cancel">
-              Cancelar
+        <!-- Columna derecha: Método de pago y calculadora -->
+        <div class="checkout-pay-box">
+          <label class="section-mini-label">Método de Pago</label>
+          <div class="pay-methods-grid">
+            <button type="button" class="pay-method-btn active" data-method="EFECTIVO">
+              <i class="ri-cash-line"></i>
+              <span>Efectivo</span>
             </button>
-            <button type="submit" class="btn-modal btn-modal-submit">
-              <i class="ri-save-3-line"></i>
-              <span>Guardar Producto</span>
+            <button type="button" class="pay-method-btn" data-method="TARJETA">
+              <i class="ri-bank-card-line"></i>
+              <span>Tarjeta</span>
+            </button>
+            <button type="button" class="pay-method-btn" data-method="TRANSFERENCIA">
+              <i class="ri-bank-line"></i>
+              <span>SPEI</span>
+            </button>
+            <button type="button" class="pay-method-btn" data-method="CREDITO">
+              <i class="ri-file-user-line"></i>
+              <span>Crédito</span>
             </button>
           </div>
-        </div>
-      </form>
-    </div>
-  </div>
 
-  <!-- ==========================================================================
-       MODAL 3: SEGURIDAD RFID — ALERTA DE UID DESCONOCIDO / NUEVO REGISTRO
-       ========================================================================== -->
-  <div id="modal-registro" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
-      <div id="modal-alert-banner" class="modal-banner">
-        <div class="modal-banner-icon">
-          <i id="modal-icono" class="ri-alarm-warning-line"></i>
-        </div>
-        <div class="modal-banner-body">
-          <h3 id="modal-titulo">Tarjeta RFID No Autorizada</h3>
-          <p id="modal-subtitulo">
-            El UID leído no existe en la base de datos. Registra un titular para autorizar la tarjeta.
-          </p>
+          <!-- Panel Efectivo -->
+          <div id="pay-panel-efectivo" class="pay-subpanel">
+            <div class="field-group">
+              <label for="cobro-efectivo-input">¿Con cuánto paga el cliente? ($)</label>
+              <div class="cash-input-box">
+                <span>$</span>
+                <input
+                  type="number"
+                  id="cobro-efectivo-input"
+                  min="0"
+                  step="0.50"
+                  placeholder="0.00"
+                />
+              </div>
+            </div>
+
+            <div class="quick-bills">
+              <button type="button" id="btn-bill-exacto" class="bill-btn">Exacto</button>
+              <button type="button" class="bill-btn" data-bill="100">$100</button>
+              <button type="button" class="bill-btn" data-bill="200">$200</button>
+              <button type="button" class="bill-btn" data-bill="500">$500</button>
+              <button type="button" class="bill-btn" data-bill="1000">$1,000</button>
+              <button type="button" class="bill-btn" data-bill="2000">$2,000</button>
+            </div>
+
+            <div id="cobro-change-box" class="change-banner">
+              <span id="cobro-change-label">CAMBIO A DEVOLVER</span>
+              <strong id="cobro-change-val">$0.00</strong>
+            </div>
+          </div>
+
+          <!-- Panel Tarjeta / Transferencia -->
+          <div id="pay-panel-digital" class="pay-subpanel hidden">
+            <div class="info-callout">
+              <i class="ri-shield-check-line"></i>
+              <div>
+                <strong id="pay-digital-title">Cobro con Terminal Bancaria</strong>
+                <p id="pay-digital-desc">
+                  Confirma que el pago haya sido aprobado por el monto exacto antes de finalizar.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel Crédito -->
+          <div id="pay-panel-credito" class="pay-subpanel hidden">
+            <div id="credito-status-box" class="info-callout">
+              <i class="ri-building-4-line"></i>
+              <div>
+                <strong id="credito-status-title">Línea de Crédito</strong>
+                <p id="credito-status-desc">Verificando saldo disponible...</p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      <form id="form-registro-usuario" class="modal-form">
-        <div class="field-group">
-          <label for="input-uid-nuevo">
-            <i class="ri-rfid-line"></i> UID de Tarjeta (Hexadecimal)
-          </label>
-          <input
-            type="text"
-            id="input-uid-nuevo"
-            name="uid_tarjeta"
-            required
-            placeholder="Ej. A1B2C3D4"
-            autocomplete="off"
-          />
+      <p id="cobro-error" class="form-error hidden"></p>
+
+      <div class="modal-footer-2col">
+        <button type="button" class="btn-danger-soft" data-close="modal-cobro">
+          <i class="ri-close-circle-line"></i>
+          <span>Cancelar</span>
+        </button>
+        <button type="button" id="btn-confirm-sale" class="btn-primary">
+          <i class="ri-check-double-line"></i>
+          <span>Confirmar y Emitir Ticket</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 2: TICKET / COMPROBANTE IMPRIMIBLE
+       ======================================================================== -->
+  <div id="modal-ticket" class="modal-backdrop hidden">
+    <div class="modal-card modal-ticket-card">
+      <div id="ticket-printable" class="ticket-sheet">
+        <!-- Renderizado dinámico -->
+      </div>
+      <div class="modal-footer-2col no-print">
+        <button type="button" class="btn-secondary" id="btn-print-ticket">
+          <i class="ri-printer-line"></i>
+          <span>Imprimir Ticket</span>
+        </button>
+        <button type="button" class="btn-primary" data-close="modal-ticket">
+          <i class="ri-check-line"></i>
+          <span>Aceptar</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 3: AGREGAR / EDITAR MATERIAL
+       ======================================================================== -->
+  <div id="modal-material" class="modal-backdrop hidden">
+    <div class="modal-card modal-med">
+      <div class="modal-header">
+        <div class="modal-header-icon">
+          <i class="ri-stack-line"></i>
+        </div>
+        <div>
+          <h3 id="mat-modal-title">Nuevo Material</h3>
+          <p>El código SKU es fijo y se asigna automáticamente.</p>
+        </div>
+        <button type="button" class="btn-modal-x" data-close="modal-material">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+
+      <form id="form-material" class="modal-form">
+        <input type="hidden" id="mat-id" />
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="mat-sku"><i class="ri-lock-2-line"></i> Código SKU (Fijo)</label>
+            <input type="text" id="mat-sku" readonly />
+          </div>
+          <div class="field-group">
+            <label for="mat-categoria">Categoría</label>
+            <select id="mat-categoria" class="select-compact">
+              <option value="Cementos y Morteros">Cementos y Morteros</option>
+              <option value="Acero y Varilla">Acero y Varilla</option>
+              <option value="Block y Tabique">Block y Tabique</option>
+              <option value="Agregados">Agregados</option>
+              <option value="Plomería y Tubería">Plomería y Tubería</option>
+              <option value="Eléctrico">Eléctrico</option>
+              <option value="Pinturas e Impermeabilizantes">Pinturas e Impermeabilizantes</option>
+            </select>
+          </div>
         </div>
 
         <div class="field-group">
-          <label for="input-nombre-nuevo">
-            <i class="ri-user-3-line"></i> Nombre del Cliente
-          </label>
-          <input
-            type="text"
-            id="input-nombre-nuevo"
-            name="nombre"
-            required
-            placeholder="Ej. Roberto Sánchez"
-            autocomplete="off"
-          />
+          <label for="mat-nombre">Nombre del Material</label>
+          <input type="text" id="mat-nombre" required placeholder="Ej. Cemento Gris 50kg" />
         </div>
 
-        <div class="field-group">
-          <label for="input-puntos-iniciales">
-            <i class="ri-copper-coin-line"></i> Saldo Inicial de Puntos
-          </label>
-          <input
-            type="number"
-            id="input-puntos-iniciales"
-            name="puntos_actuales"
-            value="0"
-            min="0"
-            step="0.01"
-          />
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="mat-unidad">Unidad de Medida</label>
+            <input type="text" id="mat-unidad" required placeholder="Bulto 50kg, Pieza, m³..." />
+          </div>
+          <div class="field-group">
+            <label for="mat-proveedor">Proveedor</label>
+            <input type="text" id="mat-proveedor" placeholder="Ej. CEMEX, DeAcero..." />
+          </div>
         </div>
 
-        <p id="modal-error-msg" class="modal-error hidden"></p>
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="mat-costo">Precio de Compra ($)</label>
+            <input type="number" id="mat-costo" min="0" step="0.50" required />
+          </div>
+          <div class="field-group">
+            <label for="mat-precio">Precio de Venta ($)</label>
+            <input type="number" id="mat-precio" min="0.50" step="0.50" required />
+          </div>
+        </div>
 
-        <div class="modal-footer">
-          <button type="button" id="btn-cerrar-modal" class="btn-modal btn-modal-cancel">
-            Cancelar
-          </button>
-          <button type="submit" class="btn-modal btn-modal-submit">
-            <i class="ri-check-line"></i>
-            <span>Guardar y Autorizar UID</span>
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="mat-stock">Stock Actual</label>
+            <input type="number" id="mat-stock" min="0" step="1" required />
+          </div>
+          <div class="field-group">
+            <label for="mat-minimo">Stock Mínimo (Alerta)</label>
+            <input type="number" id="mat-minimo" min="0" step="1" required />
+          </div>
+        </div>
+
+        <p id="mat-error" class="form-error hidden"></p>
+
+        <div class="modal-footer-2col">
+          <button type="button" class="btn-secondary" data-close="modal-material">Cancelar</button>
+          <button type="submit" class="btn-primary">
+            <i class="ri-save-3-line"></i>
+            <span>Guardar Material</span>
           </button>
         </div>
       </form>
     </div>
   </div>
+
+  <!-- ========================================================================
+       MODAL 4: ENTRADA / AJUSTE DE STOCK
+       ======================================================================== -->
+  <div id="modal-stock" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div class="modal-header-icon">
+          <i class="ri-truck-line"></i>
+        </div>
+        <div>
+          <h3>Entrada de Mercancía</h3>
+          <p id="stock-modal-name">Material</p>
+        </div>
+        <button type="button" class="btn-modal-x" data-close="modal-stock">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+
+      <form id="form-stock" class="modal-form">
+        <input type="hidden" id="stock-mat-id" />
+        <div class="field-group">
+          <label for="stock-tipo">Tipo de Movimiento</label>
+          <select id="stock-tipo" class="select-compact">
+            <option value="ENTRADA">Sumar entrada de proveedor (+)</option>
+            <option value="AJUSTE">Establecer inventario exacto (=)</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="stock-cantidad">Cantidad</label>
+          <input type="number" id="stock-cantidad" min="0" step="1" required />
+        </div>
+        <div class="modal-footer-2col">
+          <button type="button" class="btn-secondary" data-close="modal-stock">Cancelar</button>
+          <button type="submit" class="btn-primary">Aplicar Movimiento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 5: NUEVO CLIENTE / CONTRATISTA
+       ======================================================================== -->
+  <div id="modal-cliente" class="modal-backdrop hidden">
+    <div class="modal-card modal-med">
+      <div class="modal-header">
+        <div class="modal-header-icon">
+          <i class="ri-user-add-line"></i>
+        </div>
+        <div>
+          <h3>Registrar Cliente o Constructora</h3>
+          <p>Configura datos fiscales y línea de crédito autorizada.</p>
+        </div>
+        <button type="button" class="btn-modal-x" data-close="modal-cliente">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+
+      <form id="form-cliente" class="modal-form">
+        <div class="field-group">
+          <label for="cli-nombre">Nombre o Razón Social</label>
+          <input type="text" id="cli-nombre" required placeholder="Ej. Constructora Horizonte S.A." />
+        </div>
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="cli-tipo">Tipo de Cliente</label>
+            <select id="cli-tipo" class="select-compact">
+              <option value="Constructor">Constructor</option>
+              <option value="Arquitecto">Arquitecto</option>
+              <option value="Empresa">Empresa</option>
+              <option value="Público General">Público General</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="cli-rfc">RFC</label>
+            <input type="text" id="cli-rfc" placeholder="XAXX010101000" />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div class="field-group">
+            <label for="cli-telefono">Teléfono</label>
+            <input type="text" id="cli-telefono" placeholder="55-0000-0000" />
+          </div>
+          <div class="field-group">
+            <label for="cli-credito">Límite de Crédito ($)</label>
+            <input type="number" id="cli-credito" min="0" step="500" value="25000" />
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="cli-direccion">Dirección de Obra / Fiscal</label>
+          <input type="text" id="cli-direccion" placeholder="Calle, número y colonia" />
+        </div>
+        <div class="modal-footer-2col">
+          <button type="button" class="btn-secondary" data-close="modal-cliente">Cancelar</button>
+          <button type="submit" class="btn-primary">Guardar Cliente</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 6: REGISTRAR ABONO A CREDITO
+       ======================================================================== -->
+  <div id="modal-abono" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div class="modal-header-icon">
+          <i class="ri-hand-coin-line"></i>
+        </div>
+        <div>
+          <h3>Registrar Abono</h3>
+          <p id="abono-client-name">Cliente</p>
+        </div>
+        <button type="button" class="btn-modal-x" data-close="modal-abono">
+          <i class="ri-close-line"></i>
+        </button>
+      </div>
+
+      <form id="form-abono" class="modal-form">
+        <input type="hidden" id="abono-client-id" />
+        <div class="summary-kv">
+          <span>Saldo Pendiente Actual</span>
+          <strong id="abono-saldo-actual" class="text-crimson">$0.00</strong>
+        </div>
+        <div class="field-group">
+          <label for="abono-monto">Monto del Abono ($)</label>
+          <input type="number" id="abono-monto" min="1" step="0.50" required />
+        </div>
+        <div class="field-group">
+          <label for="abono-metodo">Método de Pago</label>
+          <select id="abono-metodo" class="select-compact">
+            <option value="EFECTIVO">Efectivo (suma al cajón de turno)</option>
+            <option value="TRANSFERENCIA">Transferencia SPEI</option>
+            <option value="TARJETA">Tarjeta</option>
+          </select>
+        </div>
+        <p id="abono-error" class="form-error hidden"></p>
+        <div class="modal-footer-2col">
+          <button type="button" class="btn-secondary" data-close="modal-abono">Cancelar</button>
+          <button type="submit" class="btn-primary">Registrar Abono</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATIONS -->
+  <div id="toast-container" class="toast-container"></div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
